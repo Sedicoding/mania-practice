@@ -40,6 +40,7 @@ using osu.Game.Screens.Edit;
 using osu.Game.Screens.OnlinePlay.DailyChallenge;
 using osu.Game.Screens.OnlinePlay.Multiplayer;
 using osu.Game.Screens.OnlinePlay.Playlists;
+using osu.Game.Screens.Play;
 using osu.Game.Screens.Select;
 using osu.Game.Seasonal;
 using osuTK;
@@ -76,6 +77,11 @@ namespace osu.Game.Screens.Menu
 
         [Resolved]
         private IAPIProvider api { get; set; }
+
+        [Resolved]
+        private BeatmapManager beatmaps { get; set; }
+
+        private Practice.PracticeMenu practiceMenu;
 
         [Resolved]
         private Storage storage { get; set; }
@@ -245,7 +251,7 @@ namespace osu.Game.Screens.Menu
             {
                 buttonsContainer.Alpha = 0;
                 logoTarget.Alpha = 0;
-                AddInternal(new Practice.PracticeMenu(loadSongSelect, () => settings?.ToggleVisibility(), () =>
+                AddInternal(practiceMenu = new Practice.PracticeMenu(loadSongSelect, loadPracticeBeatmap, () => settings?.ToggleVisibility(), () =>
                 {
                     exitConfirmedViaHoldOrClick = true;
                     this.Exit();
@@ -396,7 +402,10 @@ namespace osu.Game.Screens.Menu
             base.OnResuming(e);
 
             if (Game.IsRulesetFixed)
+            {
                 this.FadeIn(FADE_IN_DURATION, Easing.OutQuint);
+                practiceMenu?.RefreshData();
+            }
 
             // Ensures any playing `ButtonSystem` samples are stopped when returning to MainMenu (as to not overlap with the 'back' sample)
             Buttons.StopSamplePlayback();
@@ -498,7 +507,21 @@ namespace osu.Game.Screens.Menu
         {
         }
 
+        private void loadPracticeBeatmap(BeatmapInfo beatmap)
+        {
+            if (beatmap == null || !this.IsCurrentScreen())
+                return;
+
+            Beatmap.Value = beatmaps.GetWorkingBeatmap(beatmap);
+            this.Push(new PlayerLoader(() => new Practice.PracticePlayer()));
+        }
+
         private void loadSongSelect() => this.Push(new SoloSongSelect());
+
+        internal void NavigatePracticePage(Practice.PracticePage page)
+        {
+            practiceMenu?.Navigate(page);
+        }
 
         private void loadQuickPlay() => this.Push(new OnlinePlay.Matchmaking.Intro.ScreenIntro(MatchmakingPoolType.QuickPlay));
 

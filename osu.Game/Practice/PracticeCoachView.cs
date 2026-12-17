@@ -1,0 +1,456 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using osu.Framework.Extensions;
+using osu.Framework.Graphics;
+using osu.Framework.Graphics.Containers;
+using osu.Framework.Graphics.Shapes;
+using osu.Framework.Graphics.Sprites;
+using osu.Game.Graphics;
+using osu.Game.Graphics.Containers;
+using osu.Game.Graphics.Sprites;
+using osu.Game.Graphics.UserInterface;
+using osuTK;
+using osuTK.Graphics;
+
+namespace osu.Game.Practice
+{
+    internal partial class PracticeCoachView : CompositeDrawable
+    {
+        private readonly PracticeDataStore store;
+        private readonly Action<string?> openLibraryFiltered;
+        private readonly Action openGuide;
+        private readonly Action openLibrary;
+        private readonly Action openProfile;
+
+        private FillFlowContainer contentHost = null!;
+        private string lastAnswer = string.Empty;
+
+        public PracticeCoachView(PracticeDataStore store, Action<string?> openLibraryFiltered, Action openGuide, Action openLibrary, Action openProfile)
+        {
+            this.store = store;
+            this.openLibraryFiltered = openLibraryFiltered;
+            this.openGuide = openGuide;
+            this.openLibrary = openLibrary;
+            this.openProfile = openProfile;
+
+            RelativeSizeAxes = Axes.Both;
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+
+            AddInternal(new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 78,
+                Padding = new MarginPadding { Left = 32, Right = 32, Top = 18 },
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("AI Coach", 28, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                    {
+                        t.Anchor = Anchor.TopLeft;
+                        t.Origin = Anchor.TopLeft;
+                    }),
+                    PracticeText.Create("Local, rule-based practice recommendations — no account or internet required", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.BottomLeft;
+                        t.Origin = Anchor.BottomLeft;
+                        t.Position = new Vector2(0, -4);
+                    }),
+                    new Box
+                    {
+                        Anchor = Anchor.BottomLeft,
+                        Origin = Anchor.BottomLeft,
+                        RelativeSizeAxes = Axes.X,
+                        Height = 1,
+                        Colour = PracticeTheme.BorderSoft,
+                    }
+                }
+            });
+
+            AddInternal(new Container
+            {
+                RelativeSizeAxes = Axes.Both,
+                Padding = new MarginPadding { Top = 84, Left = 32, Right = 32, Bottom = 18 },
+                Child = new OsuScrollContainer(Direction.Vertical)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    ScrollbarVisible = false,
+                    Child = contentHost = new FillFlowContainer
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 14),
+                    }
+                }
+            });
+
+            buildContent();
+        }
+
+        public void RefreshData()
+        {
+            if (!IsLoaded)
+                return;
+
+            buildContent();
+        }
+
+        private void buildContent()
+        {
+            if (contentHost == null)
+                return;
+
+            contentHost.Clear();
+
+            var scores = store.AllScores;
+            var playedEntries = store.Entries.Where(e => e.PlayCount > 0).ToList();
+            var analysed = playedEntries.Where(e => e.Analysis != null).ToList();
+
+            // trigger analysis for played maps so recommendations improve over time
+            foreach (var entry in playedEntries)
+            {
+                if (entry.Analysis == null && !entry.AnalysisUnavailable)
+                {
+                    store.RequestAnalysis(entry, _ =>
+                    {
+                        if (IsLoaded)
+                            Scheduler.Add(RefreshData);
+                    });
+                }
+            }
+
+            var flow = contentHost;
+
+            double avgAcc = scores.Count > 0 ? scores.Average(s => s.Accuracy) * 100 : 0;
+            var skillCounts = analysed.GroupBy(e => e.Analysis!.DominantSkillset)
+                                      .OrderByDescending(g => g.Count())
+                                      .ToDictionary(g => g.Key, g => g.Count());
+
+            string topSkill = skillCounts.Keys.FirstOrDefault() ?? "Balanced";
+            string? weakSkill = skillCounts.Keys.LastOrDefault();
+
+            flow.Add(buildSummaryCard(scores, avgAcc, topSkill, weakSkill));
+
+            flow.Add(buildFocusAreasCard(avgAcc, topSkill, weakSkill, playedEntries));
+
+            flow.Add(buildSuggestedSessionsCard(topSkill, weakSkill, avgAcc));
+
+            flow.Add(buildAskCoachCard());
+        }
+
+        private Drawable buildSummaryCard(List<Scoring.ScoreInfo> scores, double avgAcc, string topSkill, string? weakSkill)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 172,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var header = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(10, 0),
+                Children = new Drawable[]
+                {
+                    PracticeText.Icon(FontAwesome.Solid.Magic, 16, PracticeTheme.TextPrimary),
+                    PracticeText.Create("Coach Summary", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
+                }
+            };
+            panel.Add(header);
+
+            string summary;
+            if (scores.Count == 0)
+            {
+                summary = "Welcome! You have not played any maps in this local profile yet. Start with a comfortable map from the Library, then come back here for personalized recommendations based on your runs.";
+            }
+            else
+            {
+                summary = $"You have recorded {scores.Count} local play{(scores.Count == 1 ? string.Empty : "s")} with an average accuracy of {avgAcc:0.00}%. Your most played pattern type is {topSkill}.";
+                if (weakSkill != null && weakSkill != topSkill)
+                    summary += $" Your least covered pattern among played maps is {weakSkill}.";
+            }
+
+            panel.Add(PracticeText.Create(summary, 12, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            {
+                t.Anchor = Anchor.TopLeft;
+                t.Origin = Anchor.TopLeft;
+                t.Position = new Vector2(0, 38);
+                t.RelativeSizeAxes = Axes.X;
+                t.Width = 0.86f;
+            }));
+
+            var chips = new FillFlowContainer
+            {
+                Anchor = Anchor.BottomLeft,
+                Origin = Anchor.BottomLeft,
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Children = new Drawable[]
+                {
+                    new PracticeButton("Open Library", openLibrary, 30, 10, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                    new PracticeButton("Open Profile", openProfile, 30, 10, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                }
+            };
+            panel.Add(chips);
+
+            return panel;
+        }
+
+        private Drawable buildFocusAreasCard(double avgAcc, string topSkill, string? weakSkill, List<PracticeMapEntry> playedEntries)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 10),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Focus Areas", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
+                }
+            };
+
+            var items = new List<(string title, string description, string filter, string actionLabel)>();
+
+            if (playedEntries.Count == 0)
+            {
+                items.Add(("Explore the library", "Find a few 4K maps around your comfort level and play a full run to seed the coach.", "4K", "Browse maps"));
+                items.Add(("Learn the patterns", "Read the Patterns section in the VSRG guide to recognise jumps, streams and jacks.", "Jumpstreams", "Open guide"));
+                items.Add(("Set up your timing", "Check audio offset and background preferences in Settings before long sessions.", "Streams", "View guide"));
+            }
+            else
+            {
+                if (weakSkill != null)
+                {
+                    items.Add(($"Build {weakSkill} consistency", $"Your current profile has the fewest recorded plays on {weakSkill} maps. Start with lower star ratings and focus on clean hits.", weakSkill, "Find maps"));
+                }
+
+                items.Add(($"Strengthen your {topSkill}", $"You enjoy {topSkill}-focused maps. Push into slightly higher star ratings and review accuracy after each session.", topSkill, "Browse maps"));
+
+                if (avgAcc < 95 && avgAcc > 0)
+                    items.Add(("Accuracy recovery", "Your average accuracy has room to grow. Focus on reading first; speed will follow as patterns become familiar.", "Streams", "Open guide"));
+                else
+                    items.Add(("Timing polish", "Use short repeated sections and check UR after each run to keep your timing stable.", "Trills", "Open guide"));
+            }
+
+            foreach (var item in items)
+            {
+                var row = new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 62,
+                };
+
+                row.Add(new FillFlowContainer
+                {
+                    Anchor = Anchor.CentreLeft,
+                    Origin = Anchor.CentreLeft,
+                    AutoSizeAxes = Axes.Both,
+                    Direction = FillDirection.Vertical,
+                    Spacing = new Vector2(0, 3),
+                    Children = new Drawable[]
+                    {
+                        PracticeText.Create(item.title, 13, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                        PracticeText.Create(item.description, 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.MaxWidth = 620),
+                    }
+                });
+
+                string filter = item.filter;
+                string actionLabel = item.actionLabel;
+                row.Add(new PracticeButton(item.actionLabel, () =>
+                {
+                    if (actionLabel.Contains("guide", StringComparison.OrdinalIgnoreCase))
+                        openGuide();
+                    else
+                        openLibraryFiltered(filter);
+                }, 30, 8).With(b =>
+                {
+                    b.Anchor = Anchor.CentreRight;
+                    b.Origin = Anchor.CentreRight;
+                }));
+
+                flow.Add(row);
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private Drawable buildSuggestedSessionsCard(string topSkill, string? weakSkill, double avgAcc)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 10),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Suggested Sessions", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
+                }
+            };
+
+            var sessions = new List<(string title, string description, string filter)>
+            {
+                ("Pattern Warm-up", $"15 minutes of {topSkill} maps at a comfortable star rating.", topSkill),
+                ("Weakness Focus", $"20 minutes on {(weakSkill ?? "Streams")} maps with an emphasis on clean hits.", weakSkill ?? "Streams"),
+                ("Timing Calibration", "10 minutes on a favourite map, comparing accuracy and UR across repeated runs.", "Streams"),
+            };
+
+            foreach (var session in sessions)
+            {
+                var row = new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 62,
+                };
+
+                row.Add(new FillFlowContainer
+                {
+                    Anchor = Anchor.CentreLeft,
+                    Origin = Anchor.CentreLeft,
+                    AutoSizeAxes = Axes.Both,
+                    Direction = FillDirection.Vertical,
+                    Spacing = new Vector2(0, 3),
+                    Children = new Drawable[]
+                    {
+                        PracticeText.Create(session.title, 13, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                        PracticeText.Create(session.description, 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                    }
+                });
+
+                string filter = session.filter;
+                row.Add(new PracticeButton("Start", () => openLibraryFiltered(filter), 30, 8).With(b =>
+                {
+                    b.Anchor = Anchor.CentreRight;
+                    b.Origin = Anchor.CentreRight;
+                }));
+
+                flow.Add(row);
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private Drawable buildAskCoachCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 10),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Ask the Coach", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
+                    PracticeText.Create("Try topics like \"jacks\", \"streams\", \"jumpstreams\", \"timing\" or \"long notes\".", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            };
+
+            var askBox = new PracticeSearchBox("Ask about a pattern or practice topic...")
+            {
+                RelativeSizeAxes = Axes.X,
+                Width = 0.72f,
+                Height = 40,
+            };
+
+            var answerLabel = PracticeText.Create(string.IsNullOrEmpty(lastAnswer) ? "Ask a question to get a local tip." : lastAnswer, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            {
+                t.RelativeSizeAxes = Axes.X;
+                t.Width = 0.92f;
+                t.Margin = new MarginPadding { Top = 6 };
+            });
+
+            void ask()
+            {
+                string q = (askBox.Current.Value ?? string.Empty).Trim();
+                lastAnswer = localCoachAnswer(q);
+                answerLabel.Text = lastAnswer;
+            }
+
+            askBox.OnCommit += (_, _) => ask();
+
+            var askButton = new PracticeButton("Ask", ask, 40, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText)
+            {
+                Anchor = Anchor.TopRight,
+                Origin = Anchor.TopRight,
+            };
+            askButton.Add(PracticeText.Icon(FontAwesome.Solid.ArrowRight, 10, PracticeTheme.AccentText).With(i =>
+            {
+                i.Anchor = Anchor.CentreRight;
+                i.Origin = Anchor.CentreRight;
+                i.Margin = new MarginPadding { Right = 10 };
+            }));
+
+            var inputRow = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 40,
+                Children = new Drawable[]
+                {
+                    askBox,
+                    askButton,
+                }
+            };
+
+            flow.Add(inputRow);
+            flow.Add(answerLabel);
+            panel.Add(flow);
+            return panel;
+        }
+
+        private static string localCoachAnswer(string question)
+        {
+            string q = question.ToLowerInvariant();
+
+            if (q.Contains("jack"))
+                return "Jacks reward a relaxed wrist and minimal finger movement. Practise short bursts at a lower BPM, keeping every hit evenly spaced, then raise the BPM only when the pattern feels controlled.";
+            if (q.Contains("trill"))
+                return "For trills, alternate between the two lanes deliberately and listen for equal spacing. If your fingers tense up, slow down and focus on soft, light presses.";
+            if (q.Contains("stream") && !q.Contains("jump"))
+                return "Streams are about consistency more than raw speed. Start at a BPM where you can hit every note evenly, then increase gradually while tracking your accuracy and UR.";
+            if (q.Contains("jump"))
+                return "Jumpstreams combine jumps and single-note runs. Practise reading each chord as a unit and keep your hands relaxed when transitioning back into single notes.";
+            if (q.Contains("long note") || q.Contains("ln"))
+                return "Long notes test release timing as well as presses. Focus on lifting your fingers right at the end of the hold and avoid pressing too early on the next note.";
+            if (q.Contains("timing") || q.Contains("ur") || q.Contains("offset"))
+                return "Check your mean offset on the Profile and Results screens. If hits are consistently early or late, adjust audio offset in Settings; if they are scattered, slow down and practise short sections.";
+            if (q.Contains("ring") || q.Contains("hand"))
+                return "Ring and hand patterns require balanced use of both hands. Break the chart into short sections and check whether one hand is dragging or rushing the pattern.";
+            if (string.IsNullOrEmpty(q))
+                return "Ask about a pattern or practice topic, such as jacks, streams, jumpstreams, timing or long notes.";
+
+            return "Keep sessions short and focused: choose one pattern, work on a section you can repeat cleanly, then finish with a full play and review your accuracy and UR.";
+        }
+    }
+}
