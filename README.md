@@ -1,3 +1,13 @@
+# mania.practice
+
+An offline osu!mania practice client based on osu!lazer. It supports native mania maps and lazer's standard-to-mania conversions, with a separate local beatmap and score library.
+
+Run `dotnet run --project mania.Practice.Desktop` from this checkout using the SDK selected by `global.json`.
+
+Start with [HANDOFF.md](HANDOFF.md) for the current milestone and [AGENTS.md](AGENTS.md) for build, architecture and smoke-test notes.
+
+## Upstream osu!lazer
+
 <p align="center">
   <img width="500" alt="osu! logo" src="assets/lazer.png">
 </p>
