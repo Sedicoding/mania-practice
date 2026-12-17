@@ -25,13 +25,14 @@ namespace osu.Game.Beatmaps
     public class LocalCachedBeatmapMetadataSource : IOnlineBeatmapMetadataSource
     {
         private readonly Storage storage;
+        private readonly bool allowDownload;
 
         private FileWebRequest? cacheDownloadRequest;
         private Task? ongoingFetchTask;
 
         private const string cache_database_name = @"online.db";
 
-        public LocalCachedBeatmapMetadataSource(Storage storage)
+        public LocalCachedBeatmapMetadataSource(Storage storage, bool allowDownload = true)
         {
             try
             {
@@ -45,8 +46,9 @@ namespace osu.Game.Beatmaps
             }
 
             this.storage = storage;
+            this.allowDownload = allowDownload;
 
-            if (shouldFetchCache())
+            if (allowDownload && shouldFetchCache())
                 FetchCache();
         }
 
@@ -173,7 +175,7 @@ namespace osu.Game.Beatmaps
         {
             // This is guarded in the local call, but also included as a safety
             // for any incorrect public usage.
-            if (DebugUtils.IsNUnitRunning)
+            if (!allowDownload || DebugUtils.IsNUnitRunning)
                 return Task.CompletedTask;
 
             if (ongoingFetchTask != null && !ongoingFetchTask.IsCompleted)

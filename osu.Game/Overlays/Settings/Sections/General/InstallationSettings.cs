@@ -7,6 +7,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Localisation;
 using osu.Framework.Platform;
 using osu.Framework.Screens;
+using osu.Game.IO;
 using osu.Game.Localisation;
 using osu.Game.Overlays.Settings.Sections.Maintenance;
 
@@ -24,10 +25,13 @@ namespace osu.Game.Overlays.Settings.Sections.General
         {
             Add(new SettingsButtonV2
             {
-                Text = GeneralSettingsStrings.OpenOsuFolder,
+                Text = game?.IsRulesetFixed == true ? "Open practice data folder" : GeneralSettingsStrings.OpenOsuFolder,
                 Keywords = new[] { @"logs", @"files", @"access", "directory" },
                 Action = () => storage.PresentExternally(),
             });
+
+            if (game?.IsRulesetFixed == true || storage is not OsuStorage)
+                return;
 
             Add(new DangerousSettingsButtonV2
             {

@@ -52,7 +52,7 @@ namespace osu.Game.Rulesets.Mania.Beatmaps
                 {
                     Name = BeatmapStatisticStrings.HoldNotes,
                     CreateIcon = () => new BeatmapStatisticIcon(BeatmapStatisticsIconType.Sliders),
-                    Content = holdNotes.ToString(),
+                    Content = $@"{holdNotes} ({holdNotes / (double)sum:P0})",
                     BarDisplayLength = holdNotes / (float)sum,
                 },
             };

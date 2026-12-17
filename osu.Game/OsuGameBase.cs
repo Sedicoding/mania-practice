@@ -333,7 +333,7 @@ namespace osu.Game
             // ordering is important here to ensure foreign keys rules are not broken in ModelStore.Cleanup()
             dependencies.Cache(ScoreManager = new ScoreManager(RulesetStore, () => BeatmapManager, Storage, realm, API, LocalConfig));
 
-            dependencies.Cache(BeatmapManager = new BeatmapManager(Storage, realm, API, Audio, Resources, Host, defaultBeatmap, difficultyCache, performOnlineLookups: true));
+            dependencies.Cache(BeatmapManager = new BeatmapManager(Storage, realm, API, Audio, Resources, Host, defaultBeatmap, difficultyCache, performOnlineLookups: API is not Practice.OfflinePracticeAPI));
             dependencies.CacheAs<IWorkingBeatmapCache>(BeatmapManager);
 
             dependencies.Cache(BeatmapDownloader = new BeatmapModelDownloader(BeatmapManager, API));
@@ -343,7 +343,7 @@ namespace osu.Game
             base.Content.Add(difficultyCache);
 
             // TODO: OsuGame or OsuGameBase?
-            dependencies.CacheAs(localMetadataCache = new LocalCachedBeatmapMetadataSource(Storage));
+            dependencies.CacheAs(localMetadataCache = new LocalCachedBeatmapMetadataSource(Storage, allowDownload: API is not Practice.OfflinePracticeAPI));
             dependencies.CacheAs(beatmapUpdater = CreateBeatmapUpdater());
             dependencies.CacheAs(SpectatorClient = new OnlineSpectatorClient(endpoints));
             dependencies.CacheAs(MultiplayerClient = new OnlineMultiplayerClient(endpoints));
@@ -389,8 +389,8 @@ namespace osu.Game
             base.Content.Add(LeaderboardManager);
 
             // add api components to hierarchy.
-            if (API is APIAccess apiAccess)
-                base.Content.Add(apiAccess);
+            if (API is APIAccess || API is Practice.OfflinePracticeAPI)
+                base.Content.Add((Drawable)API);
 
             base.Content.Add(SpectatorClient);
             base.Content.Add(MultiplayerClient);
@@ -705,6 +705,10 @@ namespace osu.Game
             Logger.Log($"Game-wide working beatmap updated to {beatmap.NewValue}");
         }
 
+        protected virtual string FixedRulesetName => null;
+
+        internal bool IsRulesetFixed => FixedRulesetName != null;
+
         private void onRulesetChanged(ValueChangedEvent<RulesetInfo> r)
         {
             if (IsLoaded && !ThreadSafety.IsUpdateThread)
@@ -712,7 +716,7 @@ namespace osu.Game
 
             Ruleset instance = null;
 
-            if (r.NewValue?.Available == true)
+            if (r.NewValue?.Available == true && (!IsRulesetFixed || r.NewValue.ShortName == FixedRulesetName))
             {
                 try
                 {
@@ -768,7 +772,9 @@ namespace osu.Game
 
             SelectedMods.Value = convertedMods;
 
-            void revertRulesetChange() => Ruleset.Value = r.OldValue?.Available == true ? r.OldValue : RulesetStore.AvailableRulesets.First();
+            void revertRulesetChange() => Ruleset.Value = IsRulesetFixed
+                ? RulesetStore.GetRuleset(FixedRulesetName) ?? throw new InvalidOperationException($"Missing required ruleset {FixedRulesetName}.")
+                : r.OldValue?.Available == true ? r.OldValue : RulesetStore.AvailableRulesets.First();
         }
 
         private int allowableExceptions;

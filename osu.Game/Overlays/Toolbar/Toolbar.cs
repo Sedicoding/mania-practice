@@ -126,7 +126,7 @@ namespace osu.Game.Overlays.Toolbar
                                         Masking = false,
                                         Children = new Drawable[]
                                         {
-                                            rulesetSelector = new ToolbarRulesetSelector()
+                                            osuGame?.IsRulesetFixed == true ? new Container() : (rulesetSelector = new ToolbarRulesetSelector())
                                         }
                                     },
                                     new Box
@@ -200,7 +200,7 @@ namespace osu.Game.Overlays.Toolbar
         {
             base.LoadComplete();
 
-            rulesetSelector.Current.BindTo(ruleset);
+            rulesetSelector?.Current.BindTo(ruleset);
         }
 
         public partial class ToolbarBackground : Container

@@ -428,7 +428,13 @@ namespace osu.Game
             configRuleset = LocalConfig.GetBindable<string>(OsuSetting.Ruleset);
             uiScale = LocalConfig.GetBindable<float>(OsuSetting.UIScale);
 
-            var preferredRuleset = RulesetStore.GetRuleset(configRuleset.Value);
+            if (IsRulesetFixed)
+                LocalConfig.SetValue(OsuSetting.ShowFirstRunSetup, false);
+
+            var preferredRuleset = RulesetStore.GetRuleset(FixedRulesetName ?? configRuleset.Value);
+
+            if (IsRulesetFixed && preferredRuleset == null)
+                throw new InvalidOperationException($"Missing required ruleset {FixedRulesetName}.");
 
             try
             {
@@ -743,6 +749,13 @@ namespace osu.Game
                 if (beatmaps.Count == 0)
                     beatmaps = detachedSet.Beatmaps.ToList();
 
+                if (IsRulesetFixed)
+                {
+                    beatmaps = beatmaps.Where(b => b.AllowGameplayWithRuleset(Ruleset.Value, allowConversion: true)).ToList();
+                    if (beatmaps.Count == 0)
+                        return;
+                }
+
                 // Prefer recommended beatmap if recommendations are available, else fallback to a sane selection.
                 var selection = difficultyRecommender.GetRecommendedBeatmap(beatmaps)
                                 ?? beatmaps.FirstOrDefault(b => b.Ruleset.Equals(Ruleset.Value))
@@ -750,13 +763,13 @@ namespace osu.Game
 
                 if (screen is IHandlePresentBeatmap presentableScreen)
                 {
-                    presentableScreen.PresentBeatmap(BeatmapManager.GetWorkingBeatmap(selection), selection.Ruleset);
+                    presentableScreen.PresentBeatmap(BeatmapManager.GetWorkingBeatmap(selection), IsRulesetFixed ? Ruleset.Value : selection.Ruleset);
                 }
                 else
                 {
                     // Don't change the local ruleset if the user is on another ruleset and is showing converted beatmaps at song select.
                     // Eventually we probably want to check whether conversion is actually possible for the current ruleset.
-                    bool requiresRulesetSwitch = !selection.Ruleset.Equals(Ruleset.Value)
+                    bool requiresRulesetSwitch = !IsRulesetFixed && !selection.Ruleset.Equals(Ruleset.Value)
                                                  && (selection.Ruleset.OnlineID > 0 || !LocalConfig.Get<bool>(OsuSetting.ShowConvertedBeatmaps));
 
                     if (requiresRulesetSwitch)
@@ -856,6 +869,7 @@ namespace osu.Game
             }
 
             if (databasedScore == null) return;
+            if (IsRulesetFixed && !Ruleset.Value.Equals(databasedScore.ScoreInfo.Ruleset)) return;
 
             if (databasedScore.Replay == null)
             {

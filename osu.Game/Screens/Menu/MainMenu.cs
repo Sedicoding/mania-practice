@@ -53,7 +53,7 @@ namespace osu.Game.Screens.Menu
 
         public const float FADE_OUT_DURATION = 400;
 
-        public override bool HideOverlaysOnEnter => Buttons == null || Buttons.State == ButtonSystemState.Initial;
+        public override bool HideOverlaysOnEnter => Game.IsRulesetFixed || Buttons == null || Buttons.State == ButtonSystemState.Initial;
 
         public override bool AllowUserExit => false;
 
@@ -204,6 +204,7 @@ namespace osu.Game.Screens.Menu
                         },
                         onlineMenuBanner = new OnlineMenuBanner
                         {
+                            FetchOnlineContent = !Game.IsRulesetFixed,
                             Anchor = Anchor.TopCentre,
                             Origin = Anchor.TopCentre,
                         }
@@ -239,6 +240,17 @@ namespace osu.Game.Screens.Menu
 
             Buttons.OnSettings = () => settings?.ToggleVisibility();
             Buttons.OnBeatmapListing = () => beatmapListing?.ToggleVisibility();
+
+            if (Game.IsRulesetFixed)
+            {
+                buttonsContainer.Alpha = 0;
+                logoTarget.Alpha = 0;
+                AddInternal(new Practice.PracticeMenu(loadSongSelect, () => settings?.ToggleVisibility(), () =>
+                {
+                    exitConfirmedViaHoldOrClick = true;
+                    this.Exit();
+                }));
+            }
 
             reappearSampleSwoosh = audio.Samples.Get(@"Menu/reappear-swoosh");
         }
@@ -382,6 +394,9 @@ namespace osu.Game.Screens.Menu
         public override void OnResuming(ScreenTransitionEvent e)
         {
             base.OnResuming(e);
+
+            if (Game.IsRulesetFixed)
+                this.FadeIn(FADE_IN_DURATION, Easing.OutQuint);
 
             // Ensures any playing `ButtonSystem` samples are stopped when returning to MainMenu (as to not overlap with the 'back' sample)
             Buttons.StopSamplePlayback();
