@@ -172,7 +172,7 @@ namespace osu.Game.Practice
             }
             else
             {
-                summary = $"You have recorded {scores.Count} local play{(scores.Count == 1 ? string.Empty : "s")} with an average accuracy of {avgAcc:0.00}%. Your most played pattern type is {topSkill}.";
+                summary = $"You have recorded {scores.Count} local play{(scores.Count == 1 ? string.Empty : "s")} with an average accuracy of {PracticeTheme.Num(avgAcc, "0.00")}%. Your most played pattern type is {topSkill}.";
                 if (weakSkill != null && weakSkill != topSkill)
                     summary += $" Your least covered pattern among played maps is {weakSkill}.";
             }
@@ -373,7 +373,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     PracticeText.Create("Ask the Coach", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                    PracticeText.Create("Try topics like \"jacks\", \"streams\", \"jumpstreams\", \"timing\" or \"long notes\".", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                    PracticeText.Create("Try topics like \"streams\", \"jumpstreams\", \"chordjacks\", \"technical\", \"bracket\" or \"long notes\".", 10, PracticeTheme.TextMuted, FontWeight.Regular),
                 }
             };
 
@@ -433,22 +433,44 @@ namespace osu.Game.Practice
         {
             string q = question.ToLowerInvariant();
 
+            if (q.Contains("chordjack") || q.Contains("chord jack") || q.Contains("speedjack") || q.Contains("handjack"))
+                return "Chordjacks repeat chords rather than single notes. Light chordjacks (speedjacks) stay mostly at 2-note chords; dense chordjacks (handjacks) use 3-note chords and occasional quads. Start slow, keep your hands loose, and release every chord cleanly before the next one.";
+            if (q.Contains("dump"))
+                return "A dumpstream is a stream with less consistent structure, often used to chart vocals. Treat it as reading practice: keep the beat steady even when the note spacing feels irregular.";
+            if (q.Contains("quad"))
+                return "Quadstreams use 4-note chords inside streams. They are rare and not especially trainable; focus on reading the chord shape calmly instead of forcing speed.";
+            if (q.Contains("bracket"))
+                return "Brackets are X-like 7K patterns that challenge middle-ring finger control. Practise slowly, keep your wrists relaxed, and focus on clean alternation through the middle columns.";
+            if (q.Contains("delay"))
+                return "In 7K, Delay is essentially a stream pattern named after the lagging sound effect from BMS charts. Keep the stream even and let the hitsounds guide your timing.";
+            if (q.Contains("tech"))
+                return "Technical (Tech) charts blend streams or jumpstreams with minijacks and short trill bursts. Slow down and read the transitions between patterns carefully instead of relying on muscle memory.";
             if (q.Contains("jack"))
-                return "Jacks reward a relaxed wrist and minimal finger movement. Practise short bursts at a lower BPM, keeping every hit evenly spaced, then raise the BPM only when the pattern feels controlled.";
+                return "Jacks repeat notes in a single lane. Short 2-3 note bursts are minijacks; 3+ repeated notes are longjacks. Keep your wrist loose, use light presses, and build speed gradually.";
             if (q.Contains("trill"))
-                return "For trills, alternate between the two lanes deliberately and listen for equal spacing. If your fingers tense up, slow down and focus on soft, light presses.";
+                return "For trills, alternate between two lanes deliberately and listen for equal spacing. Try Two Hand Trills, One Hand Trills and Jumptrills at a comfortable BPM before speeding up.";
+            if (q.Contains("stair") || q.Contains("roll") || q.Contains("running") || q.Contains("ladder"))
+                return "Staircases, rolls and ladders move across lanes in a steady order. Focus on reading the direction early and keeping each finger's timing even through the sequence.";
+            if (q.Contains("anchor"))
+                return "Anchors keep returning to one column while other notes move around them. Stay relaxed on the anchored finger and avoid letting it tense up or drift late.";
+            if (q.Contains("vibro"))
+                return "Vibro patterns are too fast to jack cleanly. Instead of muscling through, try relaxed alternating taps and build up gradually at a comfortable BPM.";
             if (q.Contains("stream") && !q.Contains("jump"))
-                return "Streams are about consistency more than raw speed. Start at a BPM where you can hit every note evenly, then increase gradually while tracking your accuracy and UR.";
+                return "Streams are continuous single-note runs with little or no chord use. Start at a BPM where every note is even, then raise it gradually while checking accuracy and UR.";
             if (q.Contains("jump"))
-                return "Jumpstreams combine jumps and single-note runs. Practise reading each chord as a unit and keep your hands relaxed when transitioning back into single notes.";
-            if (q.Contains("long note") || q.Contains("ln"))
-                return "Long notes test release timing as well as presses. Focus on lifting your fingers right at the end of the hold and avoid pressing too early on the next note.";
+                return "Jumpstreams are streams with consistent 2-note chords (jumps). Read each chord as one motion, stay relaxed, and keep the single-note runs even between chords.";
+            if (q.Contains("hand"))
+                return "Handstreams are streams with consistent 3-note chords (hands). Keep both hands balanced and relax through the denser chord rows rather than hitting harder.";
+            if (q.Contains("long note") || q.Contains("ln") || q.Contains("noodle") || q.Contains("shield") || q.Contains("inverse"))
+                return "Long notes test release timing as well as presses. Hybrid LN mixes long notes with rice (tap) patterns; Shield and Reverse Shield stack LNs with taps, while Release LN rewards clean releases. Lift right at the end of the hold.";
+            if (q.Contains("rice"))
+                return "Rice is a term for maps that use mostly normal tap notes rather than long notes. Practise reading the taps cleanly and keep your key presses light.";
             if (q.Contains("timing") || q.Contains("ur") || q.Contains("offset"))
                 return "Check your mean offset on the Profile and Results screens. If hits are consistently early or late, adjust audio offset in Settings; if they are scattered, slow down and practise short sections.";
-            if (q.Contains("ring") || q.Contains("hand"))
-                return "Ring and hand patterns require balanced use of both hands. Break the chart into short sections and check whether one hand is dragging or rushing the pattern.";
+            if (q.Contains("ring") || q.Contains("finger"))
+                return "Ring and middle finger control matter most in dense 7K brackets and chordstreams. Break the chart into short sections and check whether one hand is dragging or rushing.";
             if (string.IsNullOrEmpty(q))
-                return "Ask about a pattern or practice topic, such as jacks, streams, jumpstreams, timing or long notes.";
+                return "Ask about a VSRG pattern or topic, such as streams, jumpstreams, handstreams, chordjacks, technical, bracket, long notes or timing.";
 
             return "Keep sessions short and focused: choose one pattern, work on a section you can repeat cleanly, then finish with a full play and review your accuracy and UR.";
         }

@@ -49,8 +49,8 @@ namespace osu.Game.Practice
         public string ArtistDisplay => Artist;
         public string KeyModeLabel => $"{KeyCount}K";
         public string LengthText => PracticeTheme.FormatTime(Length);
-        public string BpmText => Bpm > 0 ? $"{Bpm:0.##}" : "—";
-        public string StarsText => Stars > 0 ? $"{Stars:0.##}" : "—";
+        public string BpmText => Bpm > 0 ? PracticeTheme.Num(Bpm, "0.##") : "—";
+        public string StarsText => Stars > 0 ? PracticeTheme.Num(Stars, "0.##") : "—";
         public int PlayCount => Scores.Count;
         public bool HasPlayed => PlayCount > 0;
 
@@ -88,6 +88,9 @@ namespace osu.Game.Practice
 
     internal sealed class MapAnalysis
     {
+        public const int CurrentVersion = 2;
+
+        public int Version { get; init; } = CurrentVersion;
         public int TotalNotes { get; init; }
         public int HoldNotes { get; init; }
         public double DurationMs { get; init; }
@@ -96,8 +99,16 @@ namespace osu.Game.Practice
         public double ChordRatio { get; init; }
         public double HoldRatio { get; init; }
         public double Bpm { get; init; }
-        public string DominantSkillset { get; init; } = "Balanced";
+        public string DominantSkillset { get; init; } = "Streams";
+        public IReadOnlyDictionary<string, double> PatternScores { get; init; } = new Dictionary<string, double>();
+        public IReadOnlyList<string> PatternTags { get; init; } = Array.Empty<string>();
+        public double RowDensity { get; init; }
+        public double AverageChordSize { get; init; }
+        public int MaxChordSize { get; init; }
+        public int MaxJackRun { get; init; }
         public double[] Timeline { get; init; } = Array.Empty<double>();
+
+        public string DominantPattern => DominantSkillset;
 
         public double DensityScore => Math.Clamp(AverageNps / 12.0, 0, 1);
         public double PeakDensityScore => Math.Clamp(PeakNps / 18.0, 0, 1);
@@ -414,7 +425,7 @@ namespace osu.Game.Practice
                 if (ManiaRuleset == null)
                     return null;
 
-                var working = beatmaps.GetWorkingBeatmap(entry.Beatmap);
+                var working = beatmaps.GetWorkingBeatmap(entry.Beatmap, refetch: true);
                 var playable = working.GetPlayableBeatmap(ManiaRuleset, Array.Empty<Mod>());
 
                 var objects = playable.HitObjects;
@@ -451,7 +462,7 @@ namespace osu.Game.Practice
                     }
                 }
 
-                const int bins = 56;
+                const int bins = 112;
                 var counts = new int[bins];
                 foreach (var hitObject in objects)
                 {
@@ -463,17 +474,11 @@ namespace osu.Game.Practice
 
                 double holdRatio = totalNotes == 0 ? 0 : holdNotes / (double)totalNotes;
 
-                string dominant;
-                if (holdRatio >= 0.3)
-                    dominant = "Long Notes";
-                else if (chordRatio >= 0.45)
-                    dominant = "Handstreams";
-                else if (chordRatio >= 0.2)
-                    dominant = "Jumpstreams";
-                else if (peakNps >= 10 || averageNps >= 5)
-                    dominant = "Streams";
-                else
-                    dominant = "Balanced";
+                var profile = VSRGPatternClassifier.Analyze(objects, entry.KeyCount, entry.Bpm);
+
+                string dominant = profile?.DominantPattern ?? "Streams";
+                IReadOnlyDictionary<string, double> patternScores = profile?.Scores
+                    ?? new Dictionary<string, double> { ["Streams"] = 100 };
 
                 return new MapAnalysis
                 {
@@ -486,6 +491,12 @@ namespace osu.Game.Practice
                     HoldRatio = holdRatio,
                     Bpm = entry.Bpm,
                     DominantSkillset = dominant,
+                    PatternScores = patternScores,
+                    PatternTags = profile?.Tags ?? Array.Empty<string>(),
+                    RowDensity = profile?.RowDensity ?? 0,
+                    AverageChordSize = profile?.AverageChordSize ?? (totalNotes / (double)Math.Max(1, groups.Count)),
+                    MaxChordSize = profile?.MaxChordSize ?? groups.Max(g => g.Count()),
+                    MaxJackRun = profile?.MaxJackRun ?? 1,
                     Timeline = timeline,
                 };
             }

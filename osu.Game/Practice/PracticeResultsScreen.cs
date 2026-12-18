@@ -8,7 +8,10 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Graphics.UserInterface;
+using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Framework.Screens;
+using osu.Game.Configuration;
 using osu.Game.Database;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
@@ -19,10 +22,10 @@ using osu.Game.Overlays;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Scoring;
 using osu.Game.Screens;
-using osu.Game.Screens.Menu;
 using osu.Game.Screens.Play;
 using osuTK;
 using osuTK.Graphics;
+using osuTK.Input;
 
 namespace osu.Game.Practice
 {
@@ -47,10 +50,19 @@ namespace osu.Game.Practice
         [Resolved]
         private IAPIProvider api { get; set; } = null!;
 
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+        [Resolved]
+        private OsuConfigManager config { get; set; } = null!;
+
+        private AutoOffsetResult autoOffsetResult;
         private ResultsTab currentTab = ResultsTab.Performance;
         private Container headerHost = null!;
         private FillFlowContainer contentHost = null!;
         private bool historyLoaded;
+        private bool patternProfileComputed;
+        private VSRGPatternProfile? patternProfile;
         private List<ScoreInfo> historyScores = new List<ScoreInfo>();
 
         public PracticeResultsScreen(ScoreInfo score)
@@ -102,8 +114,49 @@ namespace osu.Game.Practice
                 }
             });
 
+            autoOffsetResult = PracticeAutoOffset.RecordPlay(storage, config, score);
+
             buildHeader();
             buildTabContent();
+        }
+
+        public override bool HandleNonPositionalInput => true;
+
+        protected override bool OnKeyDown(KeyDownEvent e)
+        {
+            switch (e.Key)
+            {
+                case Key.H:
+                case Key.Escape:
+                    navigateTo(PracticePage.Home);
+                    return true;
+
+                case Key.L:
+                    navigateTo(PracticePage.Library);
+                    return true;
+
+                case Key.P:
+                    navigateTo(PracticePage.Statistics);
+                    return true;
+
+                case Key.G:
+                    navigateTo(PracticePage.Guide);
+                    return true;
+
+                case Key.C:
+                    navigateTo(PracticePage.Coach);
+                    return true;
+
+                case Key.O:
+                    navigateTo(PracticePage.Settings);
+                    return true;
+
+                case Key.R:
+                    retry();
+                    return true;
+            }
+
+            return base.OnKeyDown(e);
         }
 
         public override void OnEntering(ScreenTransitionEvent e)
@@ -154,7 +207,7 @@ namespace osu.Game.Practice
                         Width = 1,
                         Colour = PracticeTheme.BorderSoft,
                     },
-                    new PracticeBrand(() => navigateTo(PracticePage.Library), showVersion: true).With(b =>
+                    new PracticeBrand(() => navigateTo(PracticePage.Home), showVersion: true).With(b =>
                     {
                         b.Anchor = Anchor.TopLeft;
                         b.Origin = Anchor.TopLeft;
@@ -166,7 +219,7 @@ namespace osu.Game.Practice
                         f.Origin = Anchor.TopLeft;
                         f.Position = new Vector2(0, 108);
                     }),
-                    new PracticeSidebarButton("Return to Menu", () => this.Exit(), FontAwesome.Solid.StepBackward, height: 42, relativeX: false, width: 214).With(b =>
+                    new PracticeSidebarButton("Return to Menu", () => navigateTo(PracticePage.Home), FontAwesome.Solid.StepBackward, height: 42, relativeX: false, width: 214).With(b =>
                     {
                         b.Anchor = Anchor.BottomLeft;
                         b.Origin = Anchor.BottomLeft;
@@ -182,9 +235,9 @@ namespace osu.Game.Practice
             {
                 osuGame.PerformFromScreen(screen =>
                 {
-                    if (screen is MainMenu main)
+                    if (screen is PracticeMainScreen main)
                         main.NavigatePracticePage(page);
-                });
+                }, new[] { typeof(PracticeMainScreen) });
             }
             else
             {
@@ -343,12 +396,46 @@ namespace osu.Game.Practice
         {
             contentHost.Add(buildSummaryCard());
 
-            var row1 = twoColumn(buildTimingCard(), buildPatternCard(), 252);
+            var row1 = twoColumn(buildTimingCard(), buildPatternCard(), 300);
             contentHost.Add(row1);
 
             var row2 = twoColumn(buildWeakSectionCard(), buildRecommendationsCard(), 190);
             contentHost.Add(row2);
             contentHost.Add(buildRelatedRow());
+            contentHost.Add(buildOffsetCard());
+        }
+
+        private Drawable buildOffsetCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 86,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 12 },
+            };
+
+            panel.Add(PracticeText.Create("Offset Calibration", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.TopLeft;
+                t.Origin = Anchor.TopLeft;
+            }));
+
+            panel.Add(PracticeText.Create(autoOffsetResult.Message, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            {
+                t.Anchor = Anchor.TopLeft;
+                t.Origin = Anchor.TopLeft;
+                t.Position = new Vector2(0, 28);
+                t.RelativeSizeAxes = Axes.X;
+                t.Width = 0.78f;
+            }));
+
+            panel.Add(PracticeText.Create($"Audio offset {PracticeTheme.Num(config.GetBindable<double>(OsuSetting.AudioOffset).Value, "0.0")} ms", 12, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.CentreRight;
+                t.Origin = Anchor.CentreRight;
+            }));
+
+            return panel;
         }
 
         private Drawable buildSummaryCard()
@@ -376,7 +463,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     PracticeText.SectionLabel("ACCURACY"),
-                    PracticeText.Create($"{score.Accuracy * 100:0.00}%", 40, PracticeTheme.TextPrimary, FontWeight.Bold),
+                    PracticeText.Create($"{PracticeTheme.Num(score.Accuracy * 100, "0.00")}%", 40, PracticeTheme.TextPrimary, FontWeight.Bold),
                 }
             };
             panel.Add(accFlow);
@@ -415,8 +502,8 @@ namespace osu.Game.Practice
                 {
                     createResultMetric(0, "SCORE", $"{score.TotalScore:N0}"),
                     createResultMetric(1, "MAX COMBO", $"{score.MaxCombo:N0}x"),
-                    createResultMetric(2, "PP", score.PP != null ? $"{score.PP:0.00}" : "—"),
-                    createResultMetric(3, "UR", unstableRate() != null ? $"{unstableRate():0.0}" : "—"),
+                    createResultMetric(2, "PP", score.PP != null ? PracticeTheme.Num(score.PP.Value, "0.00") : "—"),
+                    createResultMetric(3, "UR", unstableRate() != null ? PracticeTheme.Num(unstableRate()!.Value) : "—"),
                 }
             });
 
@@ -498,7 +585,7 @@ namespace osu.Game.Practice
                 Position = new Vector2(0, 34),
                 RelativeSizeAxes = Axes.X,
                 Width = 1,
-                Height = 118,
+                Height = 150,
                 Children = new Drawable[]
                 {
                     new Box
@@ -537,28 +624,84 @@ namespace osu.Game.Practice
             return panel;
         }
 
+        private VSRGPatternProfile? getPatternProfile()
+        {
+            if (patternProfileComputed)
+                return patternProfile;
+
+            patternProfileComputed = true;
+
+            try
+            {
+                var ruleset = Ruleset.Value.CreateInstance();
+                int keyCount = Math.Max(1, ruleset.GetVariantForBeatmap(Beatmap.Value.BeatmapInfo));
+                var playable = Beatmap.Value.GetPlayableBeatmap(Ruleset.Value, Mods.Value);
+                patternProfile = VSRGPatternClassifier.Analyze(playable.HitObjects, keyCount, Beatmap.Value.BeatmapInfo.BPM);
+            }
+            catch
+            {
+                patternProfile = null;
+            }
+
+            return patternProfile;
+        }
+
         private Drawable buildPatternCard()
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
                 RelativeSizeAxes = Axes.X,
-                Height = 252,
+                Height = 300,
                 Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
             };
 
-            panel.Add(PracticeText.Create("Pattern Performance", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            panel.Add(PracticeText.Create("Pattern Profile", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
             {
                 t.Anchor = Anchor.TopLeft;
                 t.Origin = Anchor.TopLeft;
             }));
 
-            panel.Add(PracticeText.Create("Pattern performance will be available when pattern detection is implemented.", 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            panel.Add(PracticeText.Create("VSRG Profiles pattern detection", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
             {
-                t.Anchor = Anchor.TopLeft;
-                t.Origin = Anchor.TopLeft;
-                t.Position = new Vector2(0, 36);
-                t.RelativeSizeAxes = Axes.X;
+                t.Anchor = Anchor.TopRight;
+                t.Origin = Anchor.TopRight;
             }));
+
+            var profile = getPatternProfile();
+
+            if (profile == null)
+            {
+                panel.Add(PracticeText.Create("Pattern analysis is unavailable for this chart.", 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                {
+                    t.Anchor = Anchor.TopLeft;
+                    t.Origin = Anchor.TopLeft;
+                    t.Position = new Vector2(0, 36);
+                    t.RelativeSizeAxes = Axes.X;
+                }));
+                return panel;
+            }
+
+            var bars = new FillFlowContainer
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Position = new Vector2(0, 36),
+                RelativeSizeAxes = Axes.X,
+                Width = 1,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 0),
+            };
+
+            var topPatterns = VSRGPatternProfile.PatternOrder
+                .Select(name => (name, score: profile.Scores.TryGetValue(name, out double value) ? value : 0))
+                .OrderByDescending(pair => pair.score)
+                .Take(6);
+
+            foreach (var pattern in topPatterns)
+                bars.Add(new PracticeMeterRow(pattern.name, pattern.score, 100, $"{pattern.score:0}%"));
+
+            panel.Add(bars);
             return panel;
         }
 
@@ -731,7 +874,7 @@ namespace osu.Game.Practice
             foreach (var row in rows)
             {
                 int value = count(row.result);
-                flow.Add(new PracticeMeterRow(row.label, value / (double)total * 100, 100, $"{value:N0}  ({value / (double)total * 100:0.0}%)"));
+                flow.Add(new PracticeMeterRow(row.label, value / (double)total * 100, 100, $"{value:N0}  ({PracticeTheme.Num(value / (double)total * 100)}%)"));
             }
 
             panel.Add(flow);
@@ -756,11 +899,11 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     PracticeText.Create("Score Details", 16, PracticeTheme.TextPrimary, FontWeight.Bold).With(t => t.Margin = new MarginPadding { Bottom = 8 }),
-                    new PracticeInfoRow("Accuracy", $"{score.Accuracy * 100:0.00}%"),
+                    new PracticeInfoRow("Accuracy", $"{PracticeTheme.Num(score.Accuracy * 100, "0.00")}%"),
                     new PracticeInfoRow("Rank", score.Rank.ToString()),
                     new PracticeInfoRow("Total Score", $"{score.TotalScore:N0}"),
                     new PracticeInfoRow("Max Combo", $"{score.MaxCombo:N0}x"),
-                    new PracticeInfoRow("Performance Points", score.PP != null ? $"{score.PP:0.00}" : "—"),
+                    new PracticeInfoRow("Performance Points", score.PP != null ? PracticeTheme.Num(score.PP.Value, "0.00") : "—"),
                     new PracticeInfoRow("Played At", score.Date.ToLocalTime().ToString("MMM d, yyyy HH:mm")),
                     new PracticeInfoRow("Difficulty", Beatmap.Value.BeatmapInfo.DifficultyName),
                     new PracticeInfoRow("Key Mode", $"{Math.Round(Beatmap.Value.BeatmapInfo.Difficulty.CircleSize)}K"),
@@ -795,7 +938,7 @@ namespace osu.Game.Practice
                         Height = 62,
                         Children = new Drawable[]
                         {
-                            createTextMetric(0, "Unstable Rate", unstableRate() != null ? $"{unstableRate():0.0}" : "—"),
+                            createTextMetric(0, "Unstable Rate", unstableRate() != null ? PracticeTheme.Num(unstableRate()!.Value) : "—"),
                             createTextMetric(1, "Mean Offset", averageOffset() != null ? $"{averageOffset():+0.0;-0.0;0.0} ms" : "—"),
                             createTextMetric(2, "Judged Notes", $"{score.Statistics.Values.Sum():N0}"),
                         }
@@ -938,7 +1081,7 @@ namespace osu.Game.Practice
                         t.Anchor = Anchor.CentreLeft;
                         t.Origin = Anchor.CentreLeft;
                     }));
-                    row.Add(PracticeText.Create($"{item.Accuracy * 100:0.00}%   {item.MaxCombo}x   {item.Rank}{(isBest ? "   ·   Best" : string.Empty)}", 11, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                    row.Add(PracticeText.Create($"{PracticeTheme.Num(item.Accuracy * 100, "0.00")}%   {item.MaxCombo}x   {item.Rank}{(isBest ? "   ·   Best" : string.Empty)}", 11, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
                     {
                         t.Anchor = Anchor.CentreRight;
                         t.Origin = Anchor.CentreRight;

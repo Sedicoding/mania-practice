@@ -8,7 +8,9 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Graphics.Textures;
 using osu.Framework.Input.Events;
+using osu.Game.Beatmaps;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
@@ -89,17 +91,17 @@ namespace osu.Game.Practice
             {
                 AutoSizeAxes = Axes.Both,
                 Direction = FillDirection.Horizontal,
-                Spacing = new Vector2(7, 0),
-                Padding = new MarginPadding { Horizontal = 12, Vertical = 7 },
+                Spacing = new Vector2(5, 0),
+                Padding = new MarginPadding { Horizontal = 9, Vertical = 6 },
                 Children = new Drawable[]
                 {
-                    label = PracticeText.Create(text, 11, PracticeTheme.TextSecondary, FontWeight.Medium),
+                    label = PracticeText.Create(text, 10, PracticeTheme.TextSecondary, FontWeight.Medium),
                 }
             };
 
             if (trailingIcon != null)
             {
-                flow.Add(PracticeText.Icon(trailingIcon.Value, 10, PracticeTheme.TextMuted));
+                flow.Add(PracticeText.Icon(trailingIcon.Value, 9, PracticeTheme.TextMuted));
             }
 
             Add(flow);
@@ -177,7 +179,7 @@ namespace osu.Game.Practice
 
     internal partial class PracticeAlbumArt : Container
     {
-        public PracticeAlbumArt(float size, string seedText = "")
+        public PracticeAlbumArt(float size, string seedText = "", BeatmapInfo? beatmap = null)
         {
             Size = new Vector2(size);
             Masking = true;
@@ -188,6 +190,7 @@ namespace osu.Game.Practice
             int palette = Math.Abs(seedText.GetHashCode()) % 4;
             float shade = 0.10f + palette * 0.035f;
 
+            // Placeholder artwork is always present so maps without a usable background still look complete.
             AddRange(new Drawable[]
             {
                 new Box
@@ -223,6 +226,25 @@ namespace osu.Game.Practice
                     i.Margin = new MarginPadding { Right = size * 0.06f, Bottom = size * 0.05f };
                 }),
             });
+
+            if (beatmap != null)
+            {
+                // Actual beatmap background, loaded asynchronously and cropped for panel use.
+                Add(new DelayedLoadWrapper(new PracticeBeatmapBackgroundSprite(beatmap)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    FillMode = FillMode.Fill,
+                }, 0)
+                {
+                    RelativeSizeAxes = Axes.Both,
+                });
+
+                Add(new Box
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Colour = new Color4(0, 0, 0, 0.22f),
+                });
+            }
         }
 
         private static Drawable createBar(float height, float width) => new Container
@@ -239,6 +261,36 @@ namespace osu.Game.Practice
                 Colour = PracticeTheme.WithAlpha(Color4.White, 0.16f),
             }
         };
+    }
+
+    internal partial class PracticeBeatmapBackgroundSprite : Sprite
+    {
+        private readonly BeatmapInfo beatmapInfo;
+
+        [Resolved]
+        private BeatmapManager beatmaps { get; set; } = null!;
+
+        public PracticeBeatmapBackgroundSprite(BeatmapInfo beatmapInfo)
+        {
+            this.beatmapInfo = beatmapInfo;
+        }
+
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            try
+            {
+                // BeatmapInfo objects coming from detached sets may not carry their file list.
+                // Refetch from Realm so background lookup has the beatmap's files available.
+                var working = beatmaps.GetWorkingBeatmap(beatmapInfo, refetch: true);
+                var background = working.GetBackground();
+                Texture = background ?? working.GetPanelBackground();
+            }
+            catch
+            {
+                Texture = null;
+            }
+        }
     }
 
     internal partial class PracticeBarGraph : BarGraph
@@ -789,7 +841,7 @@ namespace osu.Game.Practice
         public PracticeSidebarButton(string text, Action action, IconUsage? icon = null, string? count = null, bool active = false, bool indent = false, float height = 34, bool relativeX = true, float width = 214)
         {
             RelativeSizeAxes = relativeX ? Axes.X : Axes.None;
-            Width = width;
+            Width = relativeX ? 1 : width;
             Height = height;
             Action = action;
             Masking = true;

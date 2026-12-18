@@ -50,7 +50,7 @@ namespace osu.Game.Practice
 
         private partial class PracticeLoader : Loader
         {
-            protected override OsuScreen CreateLoadableScreen() => new MainMenu();
+            protected override OsuScreen CreateLoadableScreen() => new PracticeMainScreen();
         }
     }
 }

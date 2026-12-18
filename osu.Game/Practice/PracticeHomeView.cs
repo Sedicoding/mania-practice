@@ -107,12 +107,28 @@ namespace osu.Game.Practice
                 }
             });
 
-            AddInternal(PracticeText.Create($"{PracticeTheme.VERSION}  /  Local profile  /  No account required", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+            AddInternal(new FillFlowContainer
             {
-                t.Anchor = Anchor.BottomCentre;
-                t.Origin = Anchor.BottomCentre;
-                t.Position = new Vector2(0, -26);
-            }));
+                Anchor = Anchor.BottomCentre,
+                Origin = Anchor.BottomCentre,
+                Position = new Vector2(0, -22),
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("H Home   L Library   P Profile   G Guide   C Coach   O Settings", 10, PracticeTheme.TextSecondary, FontWeight.Medium).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                    }),
+                    PracticeText.Create($"{PracticeTheme.VERSION}  /  Local profile  /  No account required", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                    }),
+                }
+            });
         }
     }
 }

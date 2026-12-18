@@ -40,6 +40,7 @@ namespace osu.Game.Rulesets.Mania.UI
             base.LoadComplete();
 
             JudgementText.Font = JudgementText.Font.With(size: 25);
+            JudgementText.Colour = osuTK.Graphics.Color4.White;
         }
 
         public override void PlayAnimation()

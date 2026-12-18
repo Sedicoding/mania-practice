@@ -5,6 +5,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Input.Events;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Database;
@@ -12,6 +13,7 @@ using osu.Game.Graphics;
 using osu.Game.Online.API;
 using osu.Game.Rulesets;
 using osuTK;
+using osuTK.Input;
 
 namespace osu.Game.Practice
 {
@@ -27,9 +29,7 @@ namespace osu.Game.Practice
 
     internal partial class PracticeMenu : CompositeDrawable
     {
-        private readonly Action openSongSelect;
         private readonly Action<BeatmapInfo> playBeatmap;
-        private readonly Action openOsuSettings;
         private readonly Action exitAction;
 
         [Resolved]
@@ -52,17 +52,20 @@ namespace osu.Game.Practice
 
         private PracticeDataStore store = null!;
 
+        private Box backgroundBox = null!;
         private PracticeHomeView homeView = null!;
         private Container libraryRoot = null!;
         private Container sidebarRoot = null!;
+        private SettingsSection? pendingSettingsSection;
         private Container libraryContent = null!;
         private Container sidebarContent = null!;
 
-        private readonly Dictionary<PracticePage, Drawable> pageCache = new Dictionary<PracticePage, Drawable>();
         private PracticePage currentPage = PracticePage.Home;
 
         private readonly List<PracticeNavButton> topNavButtons = new List<PracticeNavButton>();
+        private readonly List<PracticePage> topNavPages = new List<PracticePage>();
         private readonly List<PracticeSidebarButton> sidebarNavButtons = new List<PracticeSidebarButton>();
+        private readonly List<PracticePage> sidebarNavPages = new List<PracticePage>();
 
         private PracticeLibraryView? libraryView;
         private PracticeStatisticsView? statisticsView;
@@ -70,14 +73,54 @@ namespace osu.Game.Practice
         private PracticeCoachView? coachView;
         private PracticeSettingsView? settingsView;
 
-        public PracticeMenu(Action openSongSelect, Action<BeatmapInfo> playBeatmap, Action openOsuSettings, Action exitAction)
+        public PracticeMenu(Action<BeatmapInfo> playBeatmap, Action exitAction)
         {
-            this.openSongSelect = openSongSelect;
             this.playBeatmap = playBeatmap;
-            this.openOsuSettings = openOsuSettings;
             this.exitAction = exitAction;
 
             RelativeSizeAxes = Axes.Both;
+        }
+
+        public override bool HandleNonPositionalInput => true;
+
+        protected override bool OnKeyDown(KeyDownEvent e)
+        {
+            switch (e.Key)
+            {
+                case Key.H:
+                    Navigate(PracticePage.Home);
+                    return true;
+
+                case Key.L:
+                    Navigate(PracticePage.Library);
+                    return true;
+
+                case Key.P:
+                    Navigate(PracticePage.Statistics);
+                    return true;
+
+                case Key.G:
+                    Navigate(PracticePage.Guide);
+                    return true;
+
+                case Key.C:
+                    Navigate(PracticePage.Coach);
+                    return true;
+
+                case Key.O:
+                    Navigate(PracticePage.Settings);
+                    return true;
+
+                case Key.Escape:
+                    if (currentPage != PracticePage.Home)
+                    {
+                        Navigate(PracticePage.Home);
+                        return true;
+                    }
+                    break;
+            }
+
+            return base.OnKeyDown(e);
         }
 
         [BackgroundDependencyLoader]
@@ -87,7 +130,12 @@ namespace osu.Game.Practice
             AddInternal(store);
             store.Load();
 
-            AddInternal(new Box
+            buildUi();
+        }
+
+        private void buildUi()
+        {
+            AddInternal(backgroundBox = new Box
             {
                 RelativeSizeAxes = Axes.Both,
                 Colour = PracticeTheme.Background,
@@ -107,6 +155,35 @@ namespace osu.Game.Practice
             buildSidebarRoot();
         }
 
+        private void rebuildForTheme(PracticePage page, SettingsSection section)
+        {
+            RemoveInternal(backgroundBox, true);
+            RemoveInternal(homeView, true);
+            RemoveInternal(libraryRoot, true);
+            RemoveInternal(sidebarRoot, true);
+
+            topNavButtons.Clear();
+            topNavPages.Clear();
+            sidebarNavButtons.Clear();
+            sidebarNavPages.Clear();
+
+            libraryView = null;
+            statisticsView = null;
+            guideView = null;
+            coachView = null;
+            settingsView = null;
+            pendingSettingsSection = section;
+
+            buildUi();
+            Navigate(page);
+        }
+
+        private void queueThemeRebuild()
+        {
+            var page = currentPage;
+            Scheduler.Add(() => rebuildForTheme(page, SettingsSection.Theme));
+        }
+
         protected override void LoadComplete()
         {
             base.LoadComplete();
@@ -120,6 +197,9 @@ namespace osu.Game.Practice
 
         private void buildLibraryRoot()
         {
+            topNavButtons.Clear();
+            topNavPages.Clear();
+
             libraryRoot = new Container
             {
                 RelativeSizeAxes = Axes.Both,
@@ -161,6 +241,7 @@ namespace osu.Game.Practice
                         Spacing = new Vector2(10, 0),
                         Children = new Drawable[]
                         {
+                            createTopNav("Home", PracticePage.Home),
                             createTopNav("Play", PracticePage.Library),
                             createTopNav("Statistics", PracticePage.Statistics),
                             createTopNav("Guide to VSRGs", PracticePage.Guide),
@@ -177,7 +258,7 @@ namespace osu.Game.Practice
                 Padding = new MarginPadding { Top = 62 },
             };
 
-            libraryView = new PracticeLibraryView(store, openSongSelect, playBeatmap, filter => openLibraryWithFilter(filter));
+            libraryView = new PracticeLibraryView(store, () => { }, playBeatmap, filter => openLibraryWithFilter(filter));
             libraryView.RelativeSizeAxes = Axes.Both;
             libraryContent.Add(libraryView);
 
@@ -189,11 +270,15 @@ namespace osu.Game.Practice
         {
             var button = new PracticeNavButton(text, () => Navigate(page));
             topNavButtons.Add(button);
+            topNavPages.Add(page);
             return button;
         }
 
         private void buildSidebarRoot()
         {
+            sidebarNavButtons.Clear();
+            sidebarNavPages.Clear();
+
             sidebarRoot = new Container
             {
                 RelativeSizeAxes = Axes.Both,
@@ -237,7 +322,8 @@ namespace osu.Game.Practice
                         Padding = new MarginPadding { Horizontal = 0 },
                         Children = new Drawable[]
                         {
-                            createSidebarNav("Play", FontAwesome.Solid.Home, PracticePage.Library),
+                            createSidebarNav("Main Menu", FontAwesome.Solid.Home, PracticePage.Home),
+                            createSidebarNav("Play", FontAwesome.Solid.Play, PracticePage.Library),
                             createSidebarNav("Profile", FontAwesome.Solid.ChartBar, PracticePage.Statistics),
                             createSidebarNav("Guide", FontAwesome.Solid.BookOpen, PracticePage.Guide),
                             createSidebarNav("AI Coach", FontAwesome.Solid.Magic, PracticePage.Coach),
@@ -271,6 +357,7 @@ namespace osu.Game.Practice
                 Origin = Anchor.TopCentre,
             };
             sidebarNavButtons.Add(button);
+            sidebarNavPages.Add(page);
             return button;
         }
 
@@ -313,20 +400,22 @@ namespace osu.Game.Practice
 
         private Drawable getOrCreateSidebarPage(PracticePage page)
         {
-            if (pageCache.TryGetValue(page, out var cached))
-                return cached;
+            statisticsView = null;
+            guideView = null;
+            coachView = null;
+            settingsView = null;
 
-            Drawable view = page switch
+            SettingsSection settingsSection = pendingSettingsSection ?? SettingsSection.Appearance;
+            pendingSettingsSection = null;
+
+            return page switch
             {
                 PracticePage.Statistics => statisticsView = new PracticeStatisticsView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Guide), () => Navigate(PracticePage.Coach)),
                 PracticePage.Guide => guideView = new PracticeGuideView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Library), () => Navigate(PracticePage.Coach), () => Navigate(PracticePage.Statistics)),
                 PracticePage.Coach => coachView = new PracticeCoachView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Guide), () => Navigate(PracticePage.Library), () => Navigate(PracticePage.Statistics)),
-                PracticePage.Settings => settingsView = new PracticeSettingsView(config, openOsuSettings, () => Navigate(PracticePage.Library)),
+                PracticePage.Settings => settingsView = new PracticeSettingsView(config, () => Navigate(PracticePage.Library), queueThemeRebuild, settingsSection),
                 _ => throw new ArgumentOutOfRangeException(nameof(page)),
             };
-
-            pageCache[page] = view;
-            return view;
         }
 
         private string? pendingLibraryFilter;
@@ -344,33 +433,11 @@ namespace osu.Game.Practice
 
         private void updateNavState()
         {
-            for (int i = 0; i < topNavButtons.Count; i++)
-            {
-                PracticePage page = i switch
-                {
-                    0 => PracticePage.Library,
-                    1 => PracticePage.Statistics,
-                    2 => PracticePage.Guide,
-                    3 => PracticePage.Coach,
-                    4 => PracticePage.Settings,
-                    _ => PracticePage.Home,
-                };
-                topNavButtons[i].Active = currentPage == page;
-            }
+            for (int i = 0; i < topNavButtons.Count && i < topNavPages.Count; i++)
+                topNavButtons[i].Active = currentPage == topNavPages[i];
 
-            PracticePage[] sidebarPages =
-            {
-                PracticePage.Library,
-                PracticePage.Statistics,
-                PracticePage.Guide,
-                PracticePage.Coach,
-                PracticePage.Settings,
-            };
-
-            for (int i = 0; i < sidebarNavButtons.Count && i < sidebarPages.Length; i++)
-            {
-                sidebarNavButtons[i].Active = currentPage == sidebarPages[i];
-            }
+            for (int i = 0; i < sidebarNavButtons.Count && i < sidebarNavPages.Count; i++)
+                sidebarNavButtons[i].Active = currentPage == sidebarNavPages[i];
         }
 
         public void RefreshData()

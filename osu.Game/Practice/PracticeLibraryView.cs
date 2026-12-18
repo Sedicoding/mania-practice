@@ -92,16 +92,10 @@ namespace osu.Game.Practice
         private int starRangeIndex;
         private int keyModeIndex;
         private int lastSkillRefreshCount = -1;
+        private bool sidebarRefreshScheduled;
+        private bool preloadStarted;
 
-        private static readonly string[] skillsets =
-        {
-            "Jumpstreams",
-            "Streams",
-            "Jacks",
-            "Trills",
-            "Handstreams",
-            "Long Notes",
-        };
+        private static readonly string[] skillsets = VSRGPatternProfile.PatternOrder;
 
         private static readonly (string label, double? min, double? max)[] starRanges =
         {
@@ -131,6 +125,49 @@ namespace osu.Game.Practice
             buildLayout();
             rebuildSidebar();
             refreshList();
+            preloadAnalyses();
+        }
+
+        private void preloadAnalyses()
+        {
+            if (preloadStarted)
+                return;
+
+            preloadStarted = true;
+
+            foreach (var entry in store.Entries.Take(64))
+            {
+                if (entry.Analysis != null || entry.AnalysisUnavailable)
+                    continue;
+
+                var captured = entry;
+                store.RequestAnalysis(captured, _ => Scheduler.Add(() =>
+                {
+                    if (!IsLoaded)
+                        return;
+
+                    if (visibleRows.TryGetValue(captured, out var row))
+                        row.UpdateTags();
+
+                    scheduleSidebarRefresh();
+                }));
+            }
+        }
+
+        private void scheduleSidebarRefresh()
+        {
+            if (sidebarRefreshScheduled)
+                return;
+
+            sidebarRefreshScheduled = true;
+
+            Scheduler.AddDelayed(() =>
+            {
+                sidebarRefreshScheduled = false;
+
+                if (IsLoaded)
+                    rebuildSidebar();
+            }, 250);
         }
 
         public void RefreshData()
@@ -182,7 +219,7 @@ namespace osu.Game.Practice
             listColumn = new Container
             {
                 RelativeSizeAxes = Axes.Both,
-                Width = 0.36f,
+                Width = 0.32f,
                 Padding = new MarginPadding { Left = 16, Top = 14, Bottom = 12 },
             };
 
@@ -190,8 +227,8 @@ namespace osu.Game.Practice
             {
                 RelativePositionAxes = Axes.X,
                 RelativeSizeAxes = Axes.Both,
-                Position = new Vector2(0.36f, 0),
-                Width = 0.64f,
+                Position = new Vector2(0.32f, 0),
+                Width = 0.68f,
                 Padding = new MarginPadding { Left = 16, Right = 20, Top = 14, Bottom = 12 },
             };
 
@@ -213,6 +250,7 @@ namespace osu.Game.Practice
             {
                 RelativeSizeAxes = Axes.Both,
                 Depth = 1,
+                Alpha = 0,
             };
             AddInternal(overlayLayer);
         }
@@ -220,7 +258,7 @@ namespace osu.Game.Practice
         private void buildListColumn()
         {
             keymodeButton = new PracticeChip("Keymode", () => cycleKeyMode(), FontAwesome.Solid.ChevronDown);
-            skillsetChip = new PracticeChip("Skillset", () => cycleSkillset(), FontAwesome.Solid.ChevronDown);
+            skillsetChip = new PracticeChip("Pattern", () => cycleSkillset(), FontAwesome.Solid.ChevronDown);
             dominantChip = new PracticeChip("Dominant", () => toggleDominant(), FontAwesome.Solid.ChevronDown);
             starsChip = new PracticeChip("Stars: Any", () => cycleStars(), FontAwesome.Solid.ChevronDown);
             moreChip = new PracticeChip("More Filters", () => cyclePlayedFilter(), FontAwesome.Solid.SlidersH);
@@ -228,7 +266,7 @@ namespace osu.Game.Practice
             searchBox = new PracticeSearchBox
             {
                 RelativeSizeAxes = Axes.X,
-                Width = 0.76f,
+                Width = 0.74f,
             };
             searchBox.Current.BindValueChanged(e =>
             {
@@ -256,7 +294,7 @@ namespace osu.Game.Practice
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Horizontal,
-                Spacing = new Vector2(6, 0),
+                Spacing = new Vector2(5, 0),
                 Children = new Drawable[]
                 {
                     skillsetChip,
@@ -301,30 +339,35 @@ namespace osu.Game.Practice
                 }
             };
 
-            var scroll = new OsuScrollContainer(Direction.Vertical)
+            var controlsHost = new Container
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Child = controls,
+            };
+
+            var scrollHost = new Container
             {
                 RelativeSizeAxes = Axes.Both,
-                ScrollbarVisible = false,
-                Padding = new MarginPadding { Top = 152, Bottom = 4 },
-                Child = listContent = new FillFlowContainer
+                Padding = new MarginPadding { Top = 132 },
+                Child = new OsuScrollContainer(Direction.Vertical)
                 {
-                    RelativeSizeAxes = Axes.X,
-                    AutoSizeAxes = Axes.Y,
-                    Direction = FillDirection.Vertical,
-                    Spacing = new Vector2(0, 8),
+                    RelativeSizeAxes = Axes.Both,
+                    ScrollbarVisible = false,
+                    Child = listContent = new FillFlowContainer
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 8),
+                        Padding = new MarginPadding { Bottom = 6 },
+                    }
                 }
             };
 
-            listColumn.AddRange(new Drawable[]
-            {
-                new Container
-                {
-                    RelativeSizeAxes = Axes.X,
-                    Height = 142,
-                    Child = controls,
-                },
-                scroll,
-            });
+            listColumn.AddRange(new Drawable[] { controlsHost, scrollHost });
         }
 
         private void buildDetailPanel()
@@ -436,7 +479,7 @@ namespace osu.Game.Practice
                 refreshList();
             }, count: store.Entries.Count(e => e.PlayCount > 0).ToString(), active: section == LibrarySection.Practice && selectedSkillset == null, indent: true));
 
-            sidebarFlow.Add(createCollapsibleHeader("Estimated skillsets", skillsetsExpanded, () =>
+            sidebarFlow.Add(createCollapsibleHeader("VSRG Patterns", skillsetsExpanded, () =>
             {
                 skillsetsExpanded = !skillsetsExpanded;
                 rebuildSidebar();
@@ -447,7 +490,7 @@ namespace osu.Game.Practice
                 foreach (string skillset in skillsets)
                 {
                     string captured = skillset;
-                    int count = store.Entries.Count(e => e.Analysis?.DominantSkillset == captured);
+                    int count = store.Entries.Count(e => e.Analysis?.DominantPattern == captured);
                     bool isActive = selectedSkillset == captured;
 
                     sidebarFlow.Add(new PracticeSidebarButton(isActive ? $"{captured}  ✓" : captured, () =>
@@ -541,9 +584,16 @@ namespace osu.Game.Practice
             return header;
         }
 
+        private void closeOverlay()
+        {
+            overlayLayer.Clear();
+            overlayLayer.Alpha = 0;
+        }
+
         private void showNewCollectionDialog()
         {
             overlayLayer.Clear();
+            overlayLayer.Alpha = 1;
 
             var dim = new Box
             {
@@ -592,11 +642,11 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(8, 0),
                 Children = new Drawable[]
                 {
-                    new PracticeButton("Cancel", () => overlayLayer.Clear(), 34, 8),
+                    new PracticeButton("Cancel", closeOverlay, 34, 8),
                     new PracticeButton("Create", () =>
                     {
                         store.CreateCollection(nameBox.Current.Value);
-                        overlayLayer.Clear();
+                        closeOverlay();
                         rebuildSidebar();
                         refreshList();
                     }, 34, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
@@ -762,8 +812,25 @@ namespace osu.Game.Practice
 
             if (filterBySkillset && (!string.IsNullOrEmpty(selectedSkillset) || dominantOnly))
             {
-                string target = selectedSkillset ?? "Balanced";
-                entries = entries.Where(e => e.Analysis != null && e.Analysis.DominantSkillset == target);
+                if (!string.IsNullOrEmpty(selectedSkillset))
+                {
+                    string target = selectedSkillset;
+                    entries = entries.Where(e =>
+                    {
+                        if (e.Analysis == null)
+                            return false;
+
+                        if (dominantOnly)
+                            return e.Analysis.DominantPattern == target;
+
+                        return e.Analysis.DominantPattern == target
+                               || (e.Analysis.PatternScores.TryGetValue(target, out double score) && score >= 18);
+                    });
+                }
+                else
+                {
+                    entries = entries.Where(e => e.Analysis != null);
+                }
             }
 
             List<PracticeMapEntry> list = entries.ToList();
@@ -845,9 +912,9 @@ namespace osu.Game.Practice
             if (resultCount != null)
                 resultCount.Text = $"{filtered.Count} result{(filtered.Count == 1 ? string.Empty : "s")}";
             if (skillsetChip != null)
-                skillsetChip.Text = selectedSkillset == null ? "Skillset" : selectedSkillset;
+                skillsetChip.Text = selectedSkillset == null ? "Pattern" : selectedSkillset;
             if (dominantChip != null)
-                dominantChip.Text = dominantOnly ? "Dominant only" : "Dominant";
+                dominantChip.Text = dominantOnly ? "Dominant ✓" : "Dominant";
             if (starsChip != null)
                 starsChip.Text = starRanges[starRangeIndex].label;
             if (moreChip != null)
@@ -951,18 +1018,28 @@ namespace osu.Game.Practice
                 });
             }
 
-            var root = new FillFlowContainer
+            var root = new Container
             {
                 RelativeSizeAxes = Axes.Both,
-                Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 12),
-                Children = new Drawable[]
-                {
-                    buildDetailHeader(entry),
-                    buildDetailTabs(entry),
-                    buildDetailBody(entry),
-                }
             };
+
+            var header = buildDetailHeader(entry);
+            header.Anchor = Anchor.TopLeft;
+            header.Origin = Anchor.TopLeft;
+
+            var tabs = buildDetailTabs(entry);
+            tabs.Anchor = Anchor.TopLeft;
+            tabs.Origin = Anchor.TopLeft;
+            tabs.Position = new Vector2(0, 164);
+
+            var bodyHost = new Container
+            {
+                RelativeSizeAxes = Axes.Both,
+                Padding = new MarginPadding { Top = 214 },
+            };
+
+            bodyHost.Add(buildDetailBody(entry));
+            root.AddRange(new Drawable[] { header, tabs, bodyHost });
 
             detailHost.Add(root);
         }
@@ -972,42 +1049,64 @@ namespace osu.Game.Practice
             var header = new Container
             {
                 RelativeSizeAxes = Axes.X,
-                Height = 92,
+                Height = 152,
+                Masking = true,
+                CornerRadius = 12,
+                BorderThickness = 1,
+                BorderColour = PracticeTheme.Border,
             };
 
-            var art = new PracticeAlbumArt(86, entry.Title);
-            art.Anchor = Anchor.CentreLeft;
-            art.Origin = Anchor.CentreLeft;
+            // Full-width cover banner using the beatmap's own background image.
+            header.Add(new Box
+            {
+                RelativeSizeAxes = Axes.Both,
+                Colour = PracticeTheme.SurfaceRaised,
+            });
+
+            header.Add(new DelayedLoadWrapper(new PracticeBeatmapBackgroundSprite(entry.Beatmap)
+            {
+                RelativeSizeAxes = Axes.Both,
+                FillMode = FillMode.Fill,
+            }, 0)
+            {
+                RelativeSizeAxes = Axes.Both,
+            });
+
+            header.Add(new Box
+            {
+                RelativeSizeAxes = Axes.Both,
+                Colour = new Color4(0, 0, 0, 0.52f),
+            });
 
             var titleFlow = new FillFlowContainer
             {
                 Anchor = Anchor.CentreLeft,
                 Origin = Anchor.CentreLeft,
-                Position = new Vector2(102, 0),
+                Position = new Vector2(24, 0),
                 AutoSizeAxes = Axes.Both,
                 Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 3),
+                Spacing = new Vector2(0, 4),
                 Children = new Drawable[]
                 {
-                    PracticeText.Truncating(entry.Title, 22, PracticeTheme.TextPrimary, FontWeight.Bold).With(t => t.MaxWidth = 280),
-                    PracticeText.Truncating($"{entry.Artist}  /  {entry.Creator}", 12, PracticeTheme.TextSecondary, FontWeight.Regular).With(t => t.MaxWidth = 300),
+                    PracticeText.Truncating(entry.Title, 25, Color4.White, FontWeight.Bold).With(t => t.MaxWidth = 430),
+                    PracticeText.Truncating($"{entry.Artist}  /  {entry.Creator}", 12, new Color4(235, 235, 240, 235), FontWeight.Regular).With(t => t.MaxWidth = 440),
                     new FillFlowContainer
                     {
                         AutoSizeAxes = Axes.Both,
                         Direction = FillDirection.Horizontal,
                         Spacing = new Vector2(8, 0),
-                        Margin = new MarginPadding { Top = 4 },
+                        Margin = new MarginPadding { Top = 5 },
                         Children = new Drawable[]
                         {
-                            createPill(entry.KeyModeLabel),
-                            createPill($"{entry.StarsText} ★"),
+                            createHeroPill(entry.KeyModeLabel),
+                            createHeroPill($"{entry.StarsText} ★"),
                         }
                     }
                 }
             };
 
             bool isFavourite = store.IsFavourite(entry);
-            var favourite = new PracticeHoverContainer(PracticeTheme.Surface, PracticeTheme.SurfaceRaised, 8, true)
+            var favourite = new PracticeHoverContainer(new Color4(0, 0, 0, 0.42f), new Color4(0, 0, 0, 0.65f), 8, true)
             {
                 Width = 40,
                 Height = 40,
@@ -1018,7 +1117,7 @@ namespace osu.Game.Practice
                     buildDetail();
                 }
             };
-            favourite.Content.Add(PracticeText.Icon(isFavourite ? FontAwesome.Solid.Star : FontAwesome.Solid.StarHalf, 14, PracticeTheme.TextPrimary).With(i =>
+            favourite.Content.Add(PracticeText.Icon(isFavourite ? FontAwesome.Solid.Star : FontAwesome.Solid.StarHalf, 14, Color4.White).With(i =>
             {
                 i.Anchor = Anchor.Centre;
                 i.Origin = Anchor.Centre;
@@ -1051,13 +1150,34 @@ namespace osu.Game.Practice
 
             header.AddRange(new Drawable[]
             {
-                art,
                 titleFlow,
                 favourite,
                 play,
             });
 
             return header;
+        }
+
+        private static Container createHeroPill(string text)
+        {
+            return new Container
+            {
+                AutoSizeAxes = Axes.Both,
+                Masking = true,
+                CornerRadius = 7,
+                BorderThickness = 1,
+                BorderColour = new Color4(255, 255, 255, 60),
+                Padding = new MarginPadding { Horizontal = 9, Vertical = 5 },
+                Children = new Drawable[]
+                {
+                    new Box
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Colour = new Color4(0, 0, 0, 110),
+                    },
+                    PracticeText.Create(text, 10, Color4.White, FontWeight.Medium),
+                }
+            };
         }
 
         private Drawable buildDetailTabs(PracticeMapEntry entry)
@@ -1203,7 +1323,7 @@ namespace osu.Game.Practice
                         i.Origin = Anchor.CentreLeft;
                         i.Position = new Vector2(158, 0);
                     }),
-                    PracticeText.Create("Local beatmap analysis", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    PracticeText.Create("Detected with VSRG Profiles patterns", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.CentreRight;
                         t.Origin = Anchor.CentreRight;
@@ -1253,9 +1373,11 @@ namespace osu.Game.Practice
                     Spacing = new Vector2(0, 2),
                 };
 
-                left.Add(new PracticeMeterRow("Long notes", analysis.HoldRatio * 100, 100, $"{analysis.HoldRatio * 100:0}%"));
-                left.Add(new PracticeMeterRow("Chord rows", analysis.ChordRatio * 100, 100, $"{analysis.ChordRatio * 100:0}%"));
-                left.Add(PracticeText.Create("Pattern detection is in development.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+                foreach (string patternName in VSRGPatternProfile.PatternOrder)
+                {
+                    double value = analysis.PatternScores.TryGetValue(patternName, out double detected) ? detected : 0;
+                    left.Add(new PracticeMeterRow(patternName, value, 100, $"{value:0}%"));
+                }
 
                 var right = new FillFlowContainer
                 {
@@ -1268,8 +1390,8 @@ namespace osu.Game.Practice
                     Spacing = new Vector2(0, 8),
                 };
 
-                right.Add(createMetricPair("BPM", $"{entry.Bpm:0.##}", "NPS (Avg)", $"{analysis.AverageNps:0.0}"));
-                right.Add(createMetricPair("NPS (Peak)", $"{analysis.PeakNps:0.0}", "Chord Ratio", $"{analysis.ChordRatio * 100:0}%"));
+                right.Add(createMetricPair("BPM", PracticeTheme.Num(entry.Bpm, "0.##"), "NPS (Avg)", PracticeTheme.Num(analysis.AverageNps)));
+                right.Add(createMetricPair("NPS (Peak)", PracticeTheme.Num(analysis.PeakNps), "Chord Ratio", $"{analysis.ChordRatio * 100:0}%"));
                 right.Add(new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
@@ -1279,15 +1401,36 @@ namespace osu.Game.Practice
                     Margin = new MarginPadding { Top = 6 },
                     Children = new Drawable[]
                     {
-                        PracticeText.SectionLabel("Estimated skillset"),
-                        createPill(analysis.DominantSkillset, true),
+                        PracticeText.SectionLabel("Dominant Pattern"),
+                        createPill(analysis.DominantPattern, true),
                     }
                 });
+
+                if (analysis.PatternTags.Count > 0)
+                {
+                    var tagFlow = new FillFlowContainer
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 5),
+                        Margin = new MarginPadding { Top = 4 },
+                        Children = new Drawable[]
+                        {
+                            PracticeText.SectionLabel("Pattern Tags"),
+                        }
+                    };
+
+                    foreach (string tag in analysis.PatternTags)
+                        tagFlow.Add(createPill(tag));
+
+                    right.Add(tagFlow);
+                }
 
                 var body = new Container
                 {
                     RelativeSizeAxes = Axes.X,
-                    Height = 232,
+                    Height = 324,
                     Children = new Drawable[]
                     {
                         left,
@@ -1492,9 +1635,9 @@ namespace osu.Game.Practice
                     Spacing = new Vector2(0, 8),
                     Children = new Drawable[]
                     {
-                        createMiniStat("Best Acc", $"{entry.BestAccuracy * 100:0.00}%"),
-                        createMiniStat("Last Play", $"{entry.Scores.OrderByDescending(s => s.Date).First().Accuracy * 100:0.00}%"),
-                        createMiniStat("UR", entry.UnstableRate != null ? $"±{entry.UnstableRate:0.0}" : "—"),
+                        createMiniStat("Best Acc", $"{PracticeTheme.Num(entry.BestAccuracy * 100, "0.00")}%"),
+                        createMiniStat("Last Play", $"{PracticeTheme.Num(entry.Scores.OrderByDescending(s => s.Date).First().Accuracy * 100, "0.00")}%"),
+                        createMiniStat("UR", entry.UnstableRate != null ? $"±{PracticeTheme.Num(entry.UnstableRate.Value)}" : "—"),
                         createMiniStat("Plays", entry.PlayCount.ToString()),
                     }
                 };
@@ -1572,7 +1715,7 @@ namespace osu.Game.Practice
                                 t.Anchor = Anchor.CentreLeft;
                                 t.Origin = Anchor.CentreLeft;
                             }),
-                            PracticeText.Create($"{score.Accuracy * 100:0.00}%  ·  {score.MaxCombo}x  ·  {score.Rank}", 11, PracticeTheme.TextPrimary, FontWeight.Medium).With(t =>
+                            PracticeText.Create($"{PracticeTheme.Num(score.Accuracy * 100, "0.00")}%  ·  {score.MaxCombo}x  ·  {score.Rank}", 11, PracticeTheme.TextPrimary, FontWeight.Medium).With(t =>
                             {
                                 t.Anchor = Anchor.CentreRight;
                                 t.Origin = Anchor.CentreRight;
@@ -1669,11 +1812,11 @@ namespace osu.Game.Practice
             this.entry = entry;
 
             RelativeSizeAxes = Axes.X;
-            Height = 88;
+            Height = 78;
             Action = onClick;
 
             Masking = true;
-            CornerRadius = 10;
+            CornerRadius = 9;
             BorderThickness = 1;
             BorderColour = PracticeTheme.BorderSoft;
 
@@ -1683,51 +1826,47 @@ namespace osu.Game.Practice
                 Colour = Color4.Transparent,
             });
 
-            var art = new PracticeAlbumArt(58, entry.Title);
-            art.Anchor = Anchor.CentreLeft;
-            art.Origin = Anchor.CentreLeft;
-            art.Position = new Vector2(10, 0);
-
             var textFlow = new FillFlowContainer
             {
                 Anchor = Anchor.CentreLeft,
                 Origin = Anchor.CentreLeft,
-                Position = new Vector2(80, 0),
+                Position = new Vector2(14, 0),
                 RelativeSizeAxes = Axes.X,
-                Width = 0.56f,
+                Width = 0.66f,
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Vertical,
                 Spacing = new Vector2(0, 2),
                 Children = new Drawable[]
                 {
-                    PracticeText.Truncating(entry.Title, 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t => t.MaxWidth = 210),
-                    PracticeText.Truncating($"{entry.Artist}  /  {entry.Creator}", 10, PracticeTheme.TextSecondary, FontWeight.Regular).With(t => t.MaxWidth = 230),
+                    PracticeText.Truncating(entry.Title, 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t => t.MaxWidth = 200),
+                    PracticeText.Truncating($"{entry.Artist}  /  {entry.Creator}", 10, PracticeTheme.TextSecondary, FontWeight.Regular).With(t => t.MaxWidth = 220),
                     tagsFlow = new FillFlowContainer
                     {
                         AutoSizeAxes = Axes.Both,
                         Direction = FillDirection.Horizontal,
-                        Spacing = new Vector2(6, 0),
-                        Margin = new MarginPadding { Top = 4 },
+                        Spacing = new Vector2(5, 0),
+                        Margin = new MarginPadding { Top = 3 },
                     }
                 }
             };
 
             starText = PracticeText.Create(entry.StarsText, 14, PracticeTheme.TextPrimary, FontWeight.SemiBold);
+
             starText.Anchor = Anchor.TopRight;
             starText.Origin = Anchor.TopRight;
-            starText.Position = new Vector2(-34, 17);
+            starText.Position = new Vector2(-34, 14);
 
             var starIcon = PracticeText.Icon(FontAwesome.Solid.Star, 10, PracticeTheme.TextPrimary);
             starIcon.Anchor = Anchor.TopRight;
             starIcon.Origin = Anchor.TopRight;
-            starIcon.Position = new Vector2(-12, 21);
+            starIcon.Position = new Vector2(-12, 18);
 
             var meta = PracticeText.Create($"{entry.KeyModeLabel}  ·  {entry.BpmText} BPM  ·  {entry.LengthText}", 10, PracticeTheme.TextSecondary, FontWeight.Regular);
             meta.Anchor = Anchor.BottomRight;
             meta.Origin = Anchor.BottomRight;
-            meta.Position = new Vector2(-12, -16);
+            meta.Position = new Vector2(-12, -14);
 
-            AddRange(new Drawable[] { art, textFlow, starText, starIcon, meta });
+            AddRange(new Drawable[] { textFlow, starText, starIcon, meta });
 
             updateTags();
         }
@@ -1748,7 +1887,21 @@ namespace osu.Game.Practice
 
             if (entry.Analysis != null)
             {
-                tagsFlow.Add(createTag($"Est. {entry.Analysis.DominantSkillset}"));
+                tagsFlow.Add(createTag(entry.Analysis.DominantPattern));
+
+                string? secondary = entry.Analysis.PatternTags.FirstOrDefault(t => t != entry.Analysis.DominantPattern);
+
+                if (secondary == null)
+                {
+                    secondary = entry.Analysis.PatternScores
+                                     .Where(pair => pair.Key != entry.Analysis.DominantPattern && pair.Value >= 10)
+                                     .OrderByDescending(pair => pair.Value)
+                                     .Select(pair => pair.Key)
+                                     .FirstOrDefault();
+                }
+
+                if (secondary != null)
+                    tagsFlow.Add(createTag(secondary));
             }
             else
             {

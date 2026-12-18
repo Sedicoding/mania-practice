@@ -1028,6 +1028,12 @@ namespace osu.Game
 
         public override void AttemptExit()
         {
+            if (IsRulesetFixed)
+            {
+                PerformFromScreen(menu => menu.Exit(), new[] { typeof(Practice.PracticeMainScreen) });
+                return;
+            }
+
             // The main menu exit implementation gives the user a chance to interrupt the exit process if needed.
             PerformFromScreen(menu => menu.Exit(), new[] { typeof(MainMenu) });
         }
@@ -1197,7 +1203,7 @@ namespace osu.Game
                 Margin = new MarginPadding(5),
             }, topMostOverlayContent.Add);
 
-            if (!IsDeployedBuild)
+            if (!IsDeployedBuild && !IsRulesetFixed)
                 loadComponentSingleFile(devBuildBanner = new DevBuildBanner(), ScreenContainer.Add);
 
             loadComponentSingleFile(osuLogo, _ =>
@@ -1655,6 +1661,24 @@ namespace osu.Game
 
         public bool OnPressed(KeyBindingPressEvent<GlobalAction> e)
         {
+            if (IsRulesetFixed && (ScreenStack?.CurrentScreen is Practice.PracticeMainScreen || ScreenStack?.CurrentScreen is Practice.PracticeResultsScreen))
+            {
+                switch (e.Action)
+                {
+                    case GlobalAction.DecreaseVolume:
+                    case GlobalAction.IncreaseVolume:
+                        return volume.Adjust(e.Action);
+
+                    case GlobalAction.ToggleMute:
+                    case GlobalAction.NextVolumeMeter:
+                    case GlobalAction.PreviousVolumeMeter:
+                        return e.Repeat || volume.Adjust(e.Action);
+
+                    default:
+                        return true;
+                }
+            }
+
             switch (e.Action)
             {
                 case GlobalAction.DecreaseVolume:

@@ -1,25 +1,43 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Reflection;
+using osu.Framework.Allocation;
 using osu.Framework.Bindables;
+using osu.Framework.Configuration;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Input;
+using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Game.Configuration;
+using osu.Game.Database;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Input.Bindings;
+using osu.Game.Rulesets;
+using osu.Game.Rulesets.Configuration;
 using osuTK;
 using osuTK.Graphics;
+using osuTK.Input;
 
 namespace osu.Game.Practice
 {
     internal enum SettingsSection
     {
         Appearance,
+        Theme,
+        Graphics,
+        Skins,
+        Mania,
+        KeyBinds,
         Gameplay,
         Audio,
         LibraryData,
@@ -29,20 +47,56 @@ namespace osu.Game.Practice
     internal partial class PracticeSettingsView : CompositeDrawable
     {
         private readonly OsuConfigManager config;
-        private readonly Action openOsuSettings;
         private readonly Action openLibrary;
+        private readonly Action onThemeChanged;
+
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+        [Resolved]
+        private FrameworkConfigManager frameworkConfig { get; set; } = null!;
+
+        [Resolved]
+        private GameHost host { get; set; } = null!;
+
+        [Resolved]
+        private RulesetStore rulesets { get; set; } = null!;
+
+        [Resolved]
+        private IRulesetConfigCache rulesetConfigCache { get; set; } = null!;
+
+        [Resolved]
+        private RealmAccess realm { get; set; } = null!;
+
+        [Resolved]
+        private ReadableKeyCombinationProvider keyCombinationProvider { get; set; } = null!;
 
         private Container categoryHost = null!;
         private FillFlowContainer contentHost = null!;
+        private Container modalLayer = null!;
         private SettingsSection section = SettingsSection.Appearance;
 
-        public PracticeSettingsView(OsuConfigManager config, Action openOsuSettings, Action openLibrary)
+        private Ruleset? maniaRuleset;
+        private IRulesetConfigManager? maniaConfig;
+        private int selectedKeyMode = 4;
+
+        public PracticeSettingsView(OsuConfigManager config, Action openLibrary, Action onThemeChanged, SettingsSection initialSection = SettingsSection.Appearance)
         {
             this.config = config;
-            this.openOsuSettings = openOsuSettings;
             this.openLibrary = openLibrary;
+            this.onThemeChanged = onThemeChanged;
+            section = initialSection;
 
             RelativeSizeAxes = Axes.Both;
+        }
+
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            var maniaInfo = rulesets.GetRuleset(PracticeGame.ruleset_name);
+            maniaRuleset = maniaInfo?.CreateInstance();
+            if (maniaRuleset != null)
+                maniaConfig = rulesetConfigCache.GetConfigFor(maniaRuleset);
         }
 
         protected override void LoadComplete()
@@ -61,7 +115,7 @@ namespace osu.Game.Practice
                         t.Anchor = Anchor.TopLeft;
                         t.Origin = Anchor.TopLeft;
                     }),
-                    PracticeText.Create("Configure appearance, gameplay, audio and local data preferences", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    PracticeText.Create("Configure mania gameplay, key binds, appearance, audio and local data preferences", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.BottomLeft;
                         t.Origin = Anchor.BottomLeft;
@@ -87,7 +141,10 @@ namespace osu.Game.Practice
             AddInternal(categoryHost);
             AddInternal(new Box
             {
+                Anchor = Anchor.BottomLeft,
+                Origin = Anchor.BottomLeft,
                 RelativeSizeAxes = Axes.Y,
+                Height = 0.895f,
                 Width = 1,
                 Position = new Vector2(238, 0),
                 Colour = PracticeTheme.BorderSoft,
@@ -109,6 +166,13 @@ namespace osu.Game.Practice
                         Spacing = new Vector2(0, 14),
                     }
                 }
+            });
+
+            AddInternal(modalLayer = new Container
+            {
+                RelativeSizeAxes = Axes.Both,
+                Depth = -1,
+                Alpha = 0,
             });
 
             rebuildNav();
@@ -139,6 +203,11 @@ namespace osu.Game.Practice
             var items = new (SettingsSection section, string label, IconUsage icon)[]
             {
                 (SettingsSection.Appearance, "Appearance", FontAwesome.Solid.Palette),
+                (SettingsSection.Theme, "Theme", FontAwesome.Solid.Tint),
+                (SettingsSection.Graphics, "Graphics", FontAwesome.Solid.Desktop),
+                (SettingsSection.Skins, "Skins", FontAwesome.Solid.Star),
+                (SettingsSection.Mania, "osu!mania", FontAwesome.Solid.Keyboard),
+                (SettingsSection.KeyBinds, "Key Binds", FontAwesome.Solid.Bolt),
                 (SettingsSection.Gameplay, "Gameplay", FontAwesome.Solid.Gamepad),
                 (SettingsSection.Audio, "Audio", FontAwesome.Solid.VolumeUp),
                 (SettingsSection.LibraryData, "Library & Data", FontAwesome.Solid.Database),
@@ -173,10 +242,24 @@ namespace osu.Game.Practice
                 case SettingsSection.Appearance:
                     return createCard("Appearance",
                         "Visual preferences shared with the underlying osu! framework.",
-                        buildToggleRow("Show FPS display", "Display the current frame rate while practising.", config.GetBindable<bool>(OsuSetting.ShowFpsDisplay)),
                         buildSliderRow("Background dim", "How much the background is darkened during gameplay.", config.GetBindable<double>(OsuSetting.DimLevel), 0, 1, 0.01, true),
                         buildSliderRow("Background blur", "Blur applied to the background during gameplay.", config.GetBindable<double>(OsuSetting.BlurLevel), 0, 1, 0.01, true),
                         buildToggleRow("Hit lighting", "Flash hit targets when they are pressed.", config.GetBindable<bool>(OsuSetting.HitLighting)));
+
+                case SettingsSection.Theme:
+                    return buildThemeSection();
+
+                case SettingsSection.Graphics:
+                    return buildGraphicsSection();
+
+                case SettingsSection.Skins:
+                    return buildSkinsSection();
+
+                case SettingsSection.Mania:
+                    return buildManiaSection();
+
+                case SettingsSection.KeyBinds:
+                    return buildKeyBindsSection();
 
                 case SettingsSection.Gameplay:
                     return createCard("Gameplay",
@@ -195,7 +278,12 @@ namespace osu.Game.Practice
                         buildSliderRow("Hitsound volume", "Volume of hitsounds during gameplay.", config.GetBindable<double>(OsuSetting.HitsoundVolume), 0, 1, 0.01, true),
                         buildSliderRow("Inactive volume", "Music volume when the game window is inactive.", config.GetBindable<double>(OsuSetting.VolumeInactive), 0, 1, 0.01, true),
                         buildSliderRow("Audio offset", "Global audio offset in milliseconds.", config.GetBindable<double>(OsuSetting.AudioOffset), -500, 500, 1, false),
-                        buildToggleRow("Automatically adjust beatmap offset", "Let osu! adjust per-beatmap offset from your hits.", config.GetBindable<bool>(OsuSetting.AutomaticallyAdjustBeatmapOffset)));
+                        buildToggleRow("Auto-calibrate audio offset", "After a few completed plays, automatically adjust the global audio offset from your average hit timing.", config.GetBindable<bool>(OsuSetting.AutomaticallyAdjustBeatmapOffset)),
+                        createActionRow("Offset calibration samples", PracticeAutoOffset.GetStatus(storage, config).Message, "Reset", () =>
+                        {
+                            PracticeAutoOffset.ResetSamples(storage);
+                            buildContent();
+                        }));
 
                 case SettingsSection.LibraryData:
                     return createCard("Library & Data",
@@ -271,6 +359,15 @@ namespace osu.Game.Practice
                 }
             });
 
+            var valueLabel = PracticeText.Create(string.Empty, 11, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.TopRight;
+                t.Origin = Anchor.TopRight;
+                t.Position = new Vector2(0, 8);
+            });
+
+            string formatValue(double value) => percentage ? $"{PracticeTheme.Num(value * 100, "0")}%" : PracticeTheme.Num(value, precision < 0.1 ? "0.00" : "0.0");
+
             var current = new BindableDouble(bindable.Value)
             {
                 MinValue = min,
@@ -278,12 +375,19 @@ namespace osu.Game.Practice
                 Precision = precision,
             };
 
-            current.BindValueChanged(e => bindable.Value = Math.Clamp(e.NewValue, min, max));
+            current.BindValueChanged(e =>
+            {
+                bindable.Value = Math.Clamp(e.NewValue, min, max);
+                valueLabel.Text = formatValue(e.NewValue);
+            }, true);
+
             bindable.BindValueChanged(e =>
             {
                 double clamped = Math.Clamp(e.NewValue, min, max);
                 if (Math.Abs(current.Value - clamped) > 1e-6)
                     current.Value = clamped;
+                else
+                    valueLabel.Text = formatValue(clamped);
             }, true);
 
             var slider = new PracticeSliderBar
@@ -302,8 +406,975 @@ namespace osu.Game.Practice
                 current.Value = Math.Clamp(bindable.Value, min, max);
             }
 
+            row.Add(valueLabel);
             row.Add(slider);
             return row;
+        }
+
+        private FillFlowContainer buildSkinsSection()
+        {
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 14),
+            };
+
+            var cards = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 214,
+            };
+
+            var skins = new (PracticeGameplaySkin style, string name, string description)[]
+            {
+                (PracticeGameplaySkin.Owl, "Owl", "Rounded notes with owl-eye dots. Distinct shape for clear reading in dense charts."),
+                (PracticeGameplaySkin.Bar, "Bar", "Clean horizontal bars. Maximum lane coverage and the simplest reading experience."),
+                (PracticeGameplaySkin.Circle, "Circle", "Focused circular notes. Minimal footprint with a clear centre for precise timing."),
+            };
+
+            for (int i = 0; i < skins.Length; i++)
+            {
+                var skin = skins[i];
+                bool selected = PracticeSkinState.Current == skin.style;
+
+                var card = new PracticeHoverContainer(
+                    PracticeTheme.SurfaceRaised,
+                    PracticeTheme.SurfaceHover,
+                    10,
+                    border: false)
+                {
+                    Anchor = Anchor.TopLeft,
+                    Origin = Anchor.TopLeft,
+                    RelativePositionAxes = Axes.X,
+                    RelativeSizeAxes = Axes.X,
+                    Position = new Vector2(i * 0.34f, 0),
+                    Width = 0.32f,
+                    Height = 214,
+                    Action = () =>
+                    {
+                        PracticeSkinState.SetStyle(skin.style, storage);
+                        buildContent();
+                    },
+                };
+
+                card.BorderThickness = 1;
+                card.BorderColour = selected ? PracticeTheme.Accent : PracticeTheme.Border;
+
+                var preview = new PracticeSkinPreview(skin.style)
+                {
+                    Anchor = Anchor.TopCentre,
+                    Origin = Anchor.TopCentre,
+                    Position = new Vector2(0, 14),
+                };
+
+                card.Content.Add(preview);
+
+                card.Content.Add(new FillFlowContainer
+                {
+                    Anchor = Anchor.BottomCentre,
+                    Origin = Anchor.BottomCentre,
+                    RelativeSizeAxes = Axes.X,
+                    Width = 0.9f,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Vertical,
+                    Spacing = new Vector2(0, 4),
+                    Margin = new MarginPadding { Bottom = 12 },
+                    Children = new Drawable[]
+                    {
+                        PracticeText.Create(selected ? $"{skin.name}  ✓" : skin.name, 14, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                        {
+                            t.Anchor = Anchor.TopCentre;
+                            t.Origin = Anchor.TopCentre;
+                        }),
+                        PracticeText.Create(skin.description, 10, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                        {
+                            t.Anchor = Anchor.TopCentre;
+                            t.Origin = Anchor.TopCentre;
+                            t.RelativeSizeAxes = Axes.X;
+                            t.Width = 1;
+                        }),
+                    }
+                });
+
+                cards.Add(card);
+            }
+
+            flow.Add(createCard("Gameplay skins", "Choose the black-and-white mania skin used during gameplay. The selected skin applies the next time you start a map.", cards));
+            flow.Add(createCard("Current skin", $"Selected skin: {PracticeSkinState.DisplayName(PracticeSkinState.Current)}. All skins use pure black and white notes with high contrast on a dark playfield.", Array.Empty<Drawable>()));
+            return flow;
+        }
+
+        private FillFlowContainer buildGraphicsSection()
+        {
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 14),
+            };
+
+            var rows = new List<Drawable>
+            {
+                buildEnumCycleRow("Frame limiter", "Controls how often the game renders a frame. VSync keeps rendering in sync with your display; Unlimited removes the cap.", frameworkConfig.GetBindable<FrameSync>(FrameworkSetting.FrameSync)),
+                buildEnumCycleRow("Threading mode", "Single-threaded or multi-threaded execution. Multi-threaded usually helps performance and requires a restart.", frameworkConfig.GetBindable<ExecutionMode>(FrameworkSetting.ExecutionMode)),
+            };
+
+            var windowModes = host.Window?.SupportedWindowModes?.ToList();
+            rows.Add(buildEnumCycleRow("Screen mode", "Switch between windowed and fullscreen display modes.", frameworkConfig.GetBindable<WindowMode>(FrameworkSetting.WindowMode), windowModes));
+
+            var rendererBindable = frameworkConfig.GetBindable<RendererType>(FrameworkSetting.Renderer);
+            var preferredRenderers = host.GetPreferredRenderersForCurrentPlatform()
+                                         .Where(r => r != RendererType.Vulkan && r != RendererType.Deferred_Vulkan || r == rendererBindable.Value)
+                                         .OrderBy(r => r.ToString(), StringComparer.OrdinalIgnoreCase)
+                                         .ToList();
+            rows.Add(buildEnumCycleRow("Renderer", "Graphics backend used by the client. Changing the renderer takes effect after restarting the app.", rendererBindable, preferredRenderers));
+
+            rows.Add(buildToggleRow("Show FPS display", "Display the current frame rate while practising.", config.GetBindable<bool>(OsuSetting.ShowFpsDisplay)));
+            rows.Add(buildFloatSliderRow("UI scale", "Scale the entire practice interface. Values near 1.0 are recommended.", config.GetBindable<float>(OsuSetting.UIScale), 0.5f, 2f, 0.01f));
+            rows.Add(buildEnumCycleRow("Screen scaling", "How the interface scales to your display aspect ratio.", config.GetBindable<ScalingMode>(OsuSetting.Scaling)));
+            rows.Add(buildToggleRow("Minimise on focus loss", "Minimise the game window when it loses focus in fullscreen.", frameworkConfig.GetBindable<bool>(FrameworkSetting.MinimiseOnFocusLossInFullscreen)));
+
+            flow.Add(createCard("Graphics", "Display, frame rate and rendering options shared with the osu! framework.", rows.ToArray()));
+            flow.Add(createCard("Graphics tips", "Use VSync or a high frame limit and keep UI scale near 1.0. Restart after changing renderer or screen mode.", Array.Empty<Drawable>()));
+
+            return flow;
+        }
+
+        private Drawable buildEnumCycleRow<T>(string title, string description, Bindable<T> bindable, IReadOnlyList<T>? options = null)
+            where T : struct, Enum
+        {
+            var values = (options != null && options.Count > 0 ? options.ToList() : Enum.GetValues<T>().ToList());
+
+            if (!values.Contains(bindable.Value))
+                values.Add(bindable.Value);
+
+            return buildGenericCycleRow(title, description, bindable.Value.ToString(), () =>
+            {
+                int index = values.IndexOf(bindable.Value);
+                bindable.Value = values[(index + 1) % values.Count];
+                buildContent();
+            });
+        }
+
+        private Drawable buildGenericCycleRow(string title, string description, string currentValue, Action cycle)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 58,
+            };
+
+            row.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.CentreLeft,
+                Origin = Anchor.CentreLeft,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.78f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create(title, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create(description, 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.RelativeSizeAxes = Axes.X;
+                        t.Width = 0.96f;
+                    }),
+                }
+            });
+
+            var button = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 8, true)
+            {
+                Width = 190,
+                Height = 34,
+                Action = cycle,
+            };
+            button.Anchor = Anchor.CentreRight;
+            button.Origin = Anchor.CentreRight;
+            button.Content.Add(PracticeText.Create(currentValue, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.CentreLeft;
+                t.Origin = Anchor.CentreLeft;
+                t.Margin = new MarginPadding { Left = 12 };
+            }));
+            button.Content.Add(PracticeText.Icon(FontAwesome.Solid.ChevronDown, 9, PracticeTheme.TextMuted).With(i =>
+            {
+                i.Anchor = Anchor.CentreRight;
+                i.Origin = Anchor.CentreRight;
+                i.Margin = new MarginPadding { Right = 10 };
+            }));
+
+            row.Add(button);
+            return row;
+        }
+
+        private Drawable buildFloatSliderRow(string title, string description, Bindable<float> bindable, float min, float max, float precision)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 66,
+            };
+
+            row.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.58f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create(title, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create(description, 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            });
+
+            var valueLabel = PracticeText.Create(string.Empty, 11, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.TopRight;
+                t.Origin = Anchor.TopRight;
+                t.Position = new Vector2(0, 8);
+            });
+
+            var current = new BindableFloat(bindable.Value)
+            {
+                MinValue = min,
+                MaxValue = max,
+                Precision = precision,
+            };
+
+            current.BindValueChanged(e =>
+            {
+                bindable.Value = Math.Clamp(e.NewValue, min, max);
+                valueLabel.Text = $"{PracticeTheme.Num(e.NewValue, "0.00")}x";
+            }, true);
+
+            bindable.BindValueChanged(e =>
+            {
+                float clamped = Math.Clamp(e.NewValue, min, max);
+                if (Math.Abs(current.Value - clamped) > 1e-5f)
+                    current.Value = clamped;
+                else
+                    valueLabel.Text = $"{PracticeTheme.Num(clamped, "0.00")}x";
+            }, true);
+
+            var slider = new PracticeFloatSliderBar
+            {
+                Anchor = Anchor.CentreRight,
+                Origin = Anchor.CentreRight,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.36f,
+                Current = current,
+                KeyboardStep = precision,
+            };
+
+            row.Add(valueLabel);
+            row.Add(slider);
+            return row;
+        }
+
+        private FillFlowContainer buildThemeSection()
+        {
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 14),
+            };
+
+            flow.Add(createCard("Theme colours",
+                "Choose any colour for the accent, main text and background. Changes apply immediately and are saved to your local profile.",
+                buildColorRow("Accent colour", "Used for active tabs, primary buttons, highlights and graph bars.", PracticeTheme.Accent, c => applyTheme(PracticeTheme.Background, c, PracticeTheme.TextPrimary)),
+                buildColorRow("Text colour", "Used for headings, labels and primary text. Secondary and muted text are derived automatically.", PracticeTheme.TextPrimary, c => applyTheme(PracticeTheme.Background, PracticeTheme.Accent, c)),
+                buildColorRow("Background colour", "Main background behind the menu, library, guide, coach and settings screens. Panels and borders adjust for light or dark backgrounds.", PracticeTheme.Background, c => applyTheme(c, PracticeTheme.Accent, PracticeTheme.TextPrimary))));
+
+            flow.Add(createCard("Theme presets", "Quick starting points. You can still fine-tune any colour above after picking a preset.", buildPresetRows()));
+            return flow;
+        }
+
+        private Drawable buildColorRow(string title, string description, Color4 current, Action<Color4> onApply)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 88,
+            };
+
+            row.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.CentreLeft,
+                Origin = Anchor.CentreLeft,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.4f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create(title, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create(description, 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.RelativeSizeAxes = Axes.X;
+                        t.Width = 0.94f;
+                    }),
+                }
+            });
+
+            var controls = new FillFlowContainer
+            {
+                Anchor = Anchor.CentreRight,
+                Origin = Anchor.CentreRight,
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(6, 0),
+            };
+
+            // Current colour preview.
+            controls.Add(new Container
+            {
+                Width = 28,
+                Height = 28,
+                Margin = new MarginPadding { Right = 4 },
+                Masking = true,
+                CornerRadius = 7,
+                BorderThickness = 1,
+                BorderColour = PracticeTheme.Border,
+                Child = new Box
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Colour = current,
+                }
+            });
+
+            Color4[] swatches =
+            {
+                new Color4(245, 245, 247, 255),
+                new Color4(156, 163, 175, 255),
+                new Color4(239, 68, 68, 255),
+                new Color4(249, 115, 22, 255),
+                new Color4(250, 204, 21, 255),
+                new Color4(74, 222, 128, 255),
+                new Color4(34, 211, 238, 255),
+                new Color4(96, 165, 250, 255),
+                new Color4(167, 139, 250, 255),
+                new Color4(244, 114, 182, 255),
+            };
+
+            bool currentMatches(Color4 c) => PracticeTheme.ToHex(c) == PracticeTheme.ToHex(current);
+
+            foreach (Color4 swatch in swatches)
+            {
+                Color4 captured = swatch;
+                controls.Add(new PracticeColorSwatch(captured, () => onApply(captured), 20, currentMatches(captured)));
+            }
+
+            var hexBox = new PracticeHexTextBox
+            {
+                Width = 96,
+                Margin = new MarginPadding { Left = 4 },
+            };
+
+            var apply = new PracticeButton("Apply", () =>
+            {
+                if (PracticeTheme.TryParseHex(hexBox.Current.Value, out Color4 parsed))
+                    onApply(parsed);
+            }, 32, 6);
+
+            controls.Add(hexBox);
+            controls.Add(apply);
+            row.Add(controls);
+            return row;
+        }
+
+        private Drawable buildPresetRows()
+        {
+            var root = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            var presets = new (string name, Color4 background, Color4 accent, Color4 text)[]
+            {
+                ("Monochrome", PracticeTheme.DefaultBackground, PracticeTheme.DefaultAccent, PracticeTheme.DefaultText),
+                ("Crimson", new Color4(20, 10, 10, 255), new Color4(255, 77, 77, 255), new Color4(255, 232, 232, 255)),
+                ("Ember", new Color4(18, 14, 8, 255), new Color4(255, 159, 67, 255), new Color4(255, 243, 224, 255)),
+                ("Ocean", new Color4(8, 16, 24, 255), new Color4(56, 189, 248, 255), new Color4(232, 246, 255, 255)),
+                ("Violet", new Color4(16, 10, 24, 255), new Color4(167, 139, 250, 255), new Color4(241, 232, 255, 255)),
+                ("Forest", new Color4(8, 18, 13, 255), new Color4(74, 222, 128, 255), new Color4(232, 255, 240, 255)),
+                ("Paper", new Color4(245, 245, 242, 255), new Color4(17, 24, 39, 255), new Color4(17, 24, 39, 255)),
+                ("White & Red", new Color4(250, 250, 250, 255), new Color4(220, 38, 38, 255), new Color4(220, 38, 38, 255)),
+            };
+
+            for (int rowIndex = 0; rowIndex < presets.Length; rowIndex += 4)
+            {
+                var row = new FillFlowContainer
+                {
+                    AutoSizeAxes = Axes.Both,
+                    Direction = FillDirection.Horizontal,
+                    Spacing = new Vector2(8, 0),
+                };
+
+                for (int i = rowIndex; i < Math.Min(rowIndex + 4, presets.Length); i++)
+                {
+                    var preset = presets[i];
+
+                    var button = new PracticeButton(preset.name, () =>
+                    {
+                        PracticeTheme.ApplyTheme(preset.background, preset.accent, preset.text);
+                        PracticeTheme.Save(storage);
+                        onThemeChanged?.Invoke();
+                    }, 32, 8);
+
+                    row.Add(button);
+                }
+
+                root.Add(row);
+            }
+
+            root.Add(new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Margin = new MarginPadding { Top = 4 },
+                Children = new Drawable[]
+                {
+                    new PracticeButton("Reset to default theme", () =>
+                    {
+                        PracticeTheme.ApplyTheme(PracticeTheme.DefaultBackground, PracticeTheme.DefaultAccent, PracticeTheme.DefaultText);
+                        PracticeTheme.Save(storage);
+                        onThemeChanged?.Invoke();
+                    }, 32, 8),
+                }
+            });
+
+            return root;
+        }
+
+        private void applyTheme(Color4 background, Color4 accent, Color4 text)
+        {
+            PracticeTheme.ApplyTheme(background, accent, text);
+            PracticeTheme.Save(storage);
+            onThemeChanged?.Invoke();
+        }
+
+        private FillFlowContainer buildManiaSection()
+        {
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 14),
+            };
+
+            var rows = new List<Drawable>();
+
+            var scrollSpeed = getManiaBindable<double>("ScrollSpeed");
+            if (scrollSpeed != null)
+                rows.Add(buildSliderRow("Scroll speed", "How fast notes fall in osu!mania (1.0–40.0). Lower values give a longer reaction time.", scrollSpeed, 1, 40, 0.1, false));
+
+            rows.Add(buildManiaCycleRow("Scroll direction", "Choose whether notes travel down or up the playfield.", "ScrollDirection"));
+
+            var colouring = getManiaBindable<bool>("TimingBasedNoteColouring");
+            if (colouring != null)
+                rows.Add(buildToggleRow("Timing-based note colouring", "Colour notes according to their timing value.", colouring));
+
+            var touchOverlay = getManiaBindable<bool>("TouchOverlay");
+            if (touchOverlay != null)
+                rows.Add(buildToggleRow("Touch overlay", "Show an on-screen touch input overlay for mania.", touchOverlay));
+
+            rows.Add(buildManiaCycleRow("Mobile layout", "Choose portrait or landscape layout for touch devices.", "MobileLayout"));
+
+            if (rows.Count == 0)
+                rows.Add(PracticeText.Create("Mania settings are unavailable because the mania ruleset could not be loaded.", 11, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            flow.Add(createCard("osu!mania", "Native mania ruleset preferences stored in your local practice profile.", rows.ToArray()));
+            flow.Add(createCard("Practice tips", "Scroll speed is personal: start around 8–12 and adjust in small steps until note spacing feels comfortable to read. Scroll direction applies to every mania map you play.", Array.Empty<Drawable>()));
+            return flow;
+        }
+
+        private void cycleManiaEnum(string settingName)
+        {
+            if (maniaConfig == null)
+                return;
+
+            var (bindable, enumType) = getManiaEnumBindable(settingName);
+            if (bindable == null || enumType == null)
+                return;
+
+            var values = Enum.GetValues(enumType);
+            var valueProp = bindable.GetType().GetProperty("Value");
+            if (valueProp == null || values.Length == 0)
+                return;
+
+            object? current = valueProp.GetValue(bindable);
+            int index = Array.IndexOf(values, current);
+            object next = values.GetType().GetElementType() != null ? values.GetValue((index + 1) % values.Length)! : values;
+            valueProp.SetValue(bindable, next);
+            buildContent();
+        }
+
+        private Drawable buildManiaCycleRow(string title, string description, string settingName)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 58,
+            };
+
+            row.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.CentreLeft,
+                Origin = Anchor.CentreLeft,
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create(title, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create(description, 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            });
+
+            var (bindable, _) = getManiaEnumBindable(settingName);
+            string currentText = "—";
+
+            if (bindable != null)
+            {
+                var valueProp = bindable.GetType().GetProperty("Value");
+                currentText = valueProp?.GetValue(bindable)?.ToString() ?? "—";
+            }
+
+            var button = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 8, true)
+            {
+                Width = 150,
+                Height = 34,
+                Action = () => cycleManiaEnum(settingName),
+            };
+            button.Anchor = Anchor.CentreRight;
+            button.Origin = Anchor.CentreRight;
+            button.Content.Add(PracticeText.Create(currentText, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.CentreLeft;
+                t.Origin = Anchor.CentreLeft;
+                t.Margin = new MarginPadding { Left = 12 };
+            }));
+            button.Content.Add(PracticeText.Icon(FontAwesome.Solid.ChevronDown, 9, PracticeTheme.TextMuted).With(i =>
+            {
+                i.Anchor = Anchor.CentreRight;
+                i.Origin = Anchor.CentreRight;
+                i.Margin = new MarginPadding { Right = 10 };
+            }));
+
+            row.Add(button);
+            return row;
+        }
+
+        private object? getManiaSettingKey(string name)
+        {
+            if (maniaConfig == null)
+                return null;
+
+            Type? lookupType = maniaConfig.GetType().BaseType?.GetGenericArguments().FirstOrDefault();
+            if (lookupType == null || !lookupType.IsEnum)
+                return null;
+
+            try
+            {
+                return Enum.Parse(lookupType, name);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private Bindable<T>? getManiaBindable<T>(string name)
+        {
+            if (maniaConfig == null)
+                return null;
+
+            object? key = getManiaSettingKey(name);
+            if (key == null)
+                return null;
+
+            try
+            {
+                MethodInfo? method = maniaConfig.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                                               .FirstOrDefault(m => m.Name == "GetBindable" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1);
+
+                return method?.MakeGenericMethod(typeof(T)).Invoke(maniaConfig, new[] { key }) as Bindable<T>;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private (object? bindable, Type? enumType) getManiaEnumBindable(string name)
+        {
+            if (maniaConfig == null)
+                return (null, null);
+
+            object? key = getManiaSettingKey(name);
+            if (key == null)
+                return (null, null);
+
+            Type? enumType = name switch
+            {
+                "ScrollDirection" => maniaConfig.GetType().Assembly.GetTypes().FirstOrDefault(t => t.IsEnum && t.Name.Contains("ScrollingDirection", StringComparison.OrdinalIgnoreCase)),
+                "MobileLayout" => maniaConfig.GetType().Assembly.GetTypes().FirstOrDefault(t => t.IsEnum && t.Name.Contains("MobileLayout", StringComparison.OrdinalIgnoreCase)),
+                _ => null,
+            };
+
+            if (enumType == null)
+                return (null, null);
+
+            try
+            {
+                MethodInfo? method = maniaConfig.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                                               .FirstOrDefault(m => m.Name == "GetBindable" && m.IsGenericMethodDefinition && m.GetParameters().Length == 1);
+
+                object? bindable = method?.MakeGenericMethod(enumType).Invoke(maniaConfig, new[] { key });
+                return (bindable, enumType);
+            }
+            catch
+            {
+                return (null, null);
+            }
+        }
+
+        private FillFlowContainer buildKeyBindsSection()
+        {
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 14),
+            };
+
+            var keyModeFlow = new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+            };
+
+            foreach (int keyMode in new[] { 4, 5, 6, 7, 8, 9, 10 })
+            {
+                int captured = keyMode;
+                var chip = new PracticeButton($"{keyMode}K", () =>
+                {
+                    selectedKeyMode = captured;
+                    buildContent();
+                }, 32, 8)
+                {
+                    Active = selectedKeyMode == keyMode,
+                };
+                keyModeFlow.Add(chip);
+            }
+
+            var selectorRow = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 58,
+            };
+            selectorRow.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.CentreLeft,
+                Origin = Anchor.CentreLeft,
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Key mode", 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create("Choose which mania layout to edit.", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            });
+            selectorRow.Add(keyModeFlow.With(f =>
+            {
+                f.Anchor = Anchor.CentreRight;
+                f.Origin = Anchor.CentreRight;
+            }));
+
+            flow.Add(createCard("Key Binds", "Rebind the keys used for each mania lane. Bindings are saved to your local profile and take effect on the next play.", selectorRow));
+
+            var bindings = getManiaKeyBindings(selectedKeyMode);
+            var bindingRows = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+            };
+
+            if (bindings.Count == 0)
+            {
+                bindingRows.Add(PracticeText.Create("No mania key bindings are available for this key mode.", 11, PracticeTheme.TextMuted, FontWeight.Regular));
+            }
+            else
+            {
+                foreach (var binding in bindings)
+                {
+                    var captured = binding;
+                    var row = new Container
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        Height = 48,
+                    };
+
+                    row.Add(new FillFlowContainer
+                    {
+                        Anchor = Anchor.CentreLeft,
+                        Origin = Anchor.CentreLeft,
+                        AutoSizeAxes = Axes.Both,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 2),
+                        Children = new Drawable[]
+                        {
+                            PracticeText.Create($"Lane {binding.Lane}", 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                            PracticeText.Create($"Key {binding.ActionId + 1}", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                        }
+                    });
+
+                    var keyButton = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 8, true)
+                    {
+                        Width = 150,
+                        Height = 34,
+                        Action = () => beginKeyCapture(captured.ActionId, captured.Lane),
+                    };
+                    keyButton.Anchor = Anchor.CentreRight;
+                    keyButton.Origin = Anchor.CentreRight;
+                    keyButton.Content.Add(PracticeText.Create(binding.KeyLabel, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                    {
+                        t.Anchor = Anchor.Centre;
+                        t.Origin = Anchor.Centre;
+                    }));
+
+                    row.Add(keyButton);
+                    bindingRows.Add(row);
+                }
+            }
+
+            flow.Add(createCard($"{selectedKeyMode}K lane bindings", "Click a lane to listen for a new key. Press Escape to cancel. Assigning a key already in use clears it from the other lane.", bindingRows));
+            flow.Add(createCard("Reset", "Restore the default osu!mania key layout for the selected key mode.", createActionRow("Reset defaults", $"Restore default {selectedKeyMode}K key bindings.", "Reset", () => resetManiaKeyBindings(selectedKeyMode))));
+
+            return flow;
+        }
+
+        private List<ManiaKeyBindingInfo> getManiaKeyBindings(int variant)
+        {
+            var result = new List<ManiaKeyBindingInfo>();
+            if (maniaRuleset == null)
+                return result;
+
+            var defaults = maniaRuleset.GetDefaultKeyBindings(variant)
+                                      .GroupBy(b => Convert.ToInt32(b.Action))
+                                      .OrderBy(g => g.Key)
+                                      .ToList();
+
+            List<RealmKeyBinding> stored;
+
+            try
+            {
+                stored = realm.Run(r => r.All<RealmKeyBinding>()
+                                         .AsEnumerable()
+                                         .Where(b => b.RulesetName == PracticeGame.ruleset_name && b.Variant == variant)
+                                         .ToList()
+                                         .Detach());
+            }
+            catch
+            {
+                stored = new List<RealmKeyBinding>();
+            }
+
+            int lane = 1;
+
+            foreach (var group in defaults)
+            {
+                int actionId = group.Key;
+                var actionRows = stored.Where(b => b.ActionInt == actionId).OrderBy(b => b.ID).ToList();
+
+                KeyCombination combination = default;
+                bool hasCombination = false;
+
+                foreach (var row in actionRows)
+                {
+                    if (tryParseCombination(row.KeyCombinationString, out combination))
+                    {
+                        hasCombination = true;
+                        break;
+                    }
+                }
+
+                if (!hasCombination)
+                {
+                    foreach (var defaultBinding in group)
+                    {
+                        var combo = defaultBinding.KeyCombination;
+                        if (!isNone(combo))
+                        {
+                            combination = combo;
+                            hasCombination = true;
+                            break;
+                        }
+                    }
+                }
+
+                string label = hasCombination ? keyCombinationProvider.GetReadableString(combination) : string.Empty;
+                if (string.IsNullOrEmpty(label))
+                    label = "—";
+
+                result.Add(new ManiaKeyBindingInfo(actionId, lane++, label));
+            }
+
+            return result;
+        }
+
+        private static bool isNone(KeyCombination combination)
+        {
+            var keys = combination.Keys;
+            return keys.IsDefaultOrEmpty || keys.All(k => k == InputKey.None);
+        }
+
+        private static bool tryParseCombination(string? value, out KeyCombination combination)
+        {
+            combination = default;
+
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+
+            try
+            {
+                combination = new KeyCombination(value);
+                return !isNone(combination);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void beginKeyCapture(int actionId, int lane)
+        {
+            modalLayer.Clear();
+
+            var overlay = new PracticeKeyCaptureOverlay($"Lane {lane}  ·  {selectedKeyMode}K", key =>
+            {
+                modalLayer.Clear();
+                modalLayer.Alpha = 0;
+
+                if (key != null)
+                {
+                    saveManiaKeyBinding(selectedKeyMode, actionId, key.Value);
+                    buildContent();
+                }
+            });
+
+            modalLayer.Add(overlay);
+            modalLayer.Alpha = 1;
+            Scheduler.Add(() => GetContainingFocusManager()?.ChangeFocus(overlay));
+        }
+
+        private void saveManiaKeyBinding(int variant, int actionId, InputKey key)
+        {
+            var newCombination = new KeyCombination(new[] { key });
+            string newString = newCombination.ToString();
+            string noneString = new KeyCombination(new[] { InputKey.None }).ToString();
+
+            try
+            {
+                realm.Write(r =>
+                {
+                    var all = r.All<RealmKeyBinding>()
+                               .AsEnumerable()
+                               .Where(b => b.RulesetName == PracticeGame.ruleset_name && b.Variant == variant)
+                               .ToList();
+
+                    foreach (var row in all.Where(b => b.ActionInt != actionId))
+                    {
+                        if (tryParseCombination(row.KeyCombinationString, out var combo) && combo.Keys.Length == 1 && combo.Keys[0] == key)
+                            row.KeyCombinationString = noneString;
+                    }
+
+                    var target = all.Where(b => b.ActionInt == actionId).OrderBy(b => b.ID).ToList();
+
+                    if (target.Count == 0)
+                    {
+                        r.Add(new RealmKeyBinding(actionId, newCombination, PracticeGame.ruleset_name, variant));
+                    }
+                    else
+                    {
+                        target[0].KeyCombinationString = newString;
+
+                        for (int i = 1; i < target.Count; i++)
+                            target[i].KeyCombinationString = noneString;
+                    }
+                });
+            }
+            catch
+            {
+                // Ignore transient persistence errors; the UI refreshes from storage.
+            }
+        }
+
+        private void resetManiaKeyBindings(int variant)
+        {
+            if (maniaRuleset == null)
+                return;
+
+            var defaults = maniaRuleset.GetDefaultKeyBindings(variant).ToList();
+
+            try
+            {
+                realm.Write(r =>
+                {
+                    var existing = r.All<RealmKeyBinding>()
+                                    .AsEnumerable()
+                                    .Where(b => b.RulesetName == PracticeGame.ruleset_name && b.Variant == variant)
+                                    .ToList();
+
+                    foreach (var row in existing)
+                        r.Remove(row);
+
+                    foreach (var binding in defaults)
+                        r.Add(new RealmKeyBinding(binding.Action, binding.KeyCombination, PracticeGame.ruleset_name, variant));
+                });
+            }
+            catch
+            {
+                // Ignore transient persistence errors.
+            }
+
+            buildContent();
+        }
+
+        private sealed class ManiaKeyBindingInfo
+        {
+            public int ActionId { get; }
+            public int Lane { get; }
+            public string KeyLabel { get; }
+
+            public ManiaKeyBindingInfo(int actionId, int lane, string keyLabel)
+            {
+                ActionId = actionId;
+                Lane = lane;
+                KeyLabel = keyLabel;
+            }
         }
 
         private Drawable createActionRow(string title, string description, string buttonLabel, Action action)
@@ -377,19 +1448,7 @@ namespace osu.Game.Practice
             flow.Add(new PracticeInfoRow("Profile", "Local only"));
             flow.Add(new PracticeInfoRow("Network", "Offline"));
 
-            flow.Add(new FillFlowContainer
-            {
-                AutoSizeAxes = Axes.Both,
-                Direction = FillDirection.Horizontal,
-                Spacing = new Vector2(8, 0),
-                Margin = new MarginPadding { Top = 8 },
-                Children = new Drawable[]
-                {
-                    new PracticeButton("Open full osu! settings", openOsuSettings, 34, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
-                }
-            });
-
-            flow.Add(PracticeText.Create("Tip: the underlying osu! settings overlay contains additional audio, skin and input options.", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 4 }));
+            flow.Add(new PracticeInfoRow("Settings", "Native mania.practice UI"));
 
             panel.Add(flow);
             return panel;
@@ -403,7 +1462,9 @@ namespace osu.Game.Practice
             base.LoadComplete();
             AccentColour = PracticeTheme.Accent;
             BackgroundColour = PracticeTheme.SurfaceHover;
-            Nub.Colour = PracticeTheme.Accent;
+            Nub.AccentColour = PracticeTheme.Accent;
+            Nub.GlowingAccentColour = PracticeTheme.Accent;
+            Nub.GlowColour = PracticeTheme.TextSecondary;
         }
     }
 
@@ -484,6 +1545,288 @@ namespace osu.Game.Practice
                 if (child is Box box)
                     box.FadeColour(value ? PracticeTheme.AccentText : PracticeTheme.TextSecondary, duration, Easing.OutQuint);
             }
+        }
+    }
+
+    internal partial class PracticeFloatSliderBar : RoundedSliderBar<float>
+    {
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+            AccentColour = PracticeTheme.Accent;
+            BackgroundColour = PracticeTheme.SurfaceHover;
+            Nub.AccentColour = PracticeTheme.Accent;
+            Nub.GlowingAccentColour = PracticeTheme.Accent;
+            Nub.GlowColour = PracticeTheme.TextSecondary;
+        }
+    }
+
+    internal partial class PracticeSkinPreview : CompositeDrawable
+    {
+        public PracticeSkinPreview(PracticeGameplaySkin style)
+        {
+            Size = new Vector2(170, 118);
+            Masking = true;
+            CornerRadius = 8;
+            BorderThickness = 1;
+            BorderColour = PracticeTheme.BorderSoft;
+
+            AddInternal(new Box
+            {
+                RelativeSizeAxes = Axes.Both,
+                Colour = new Color4(16, 16, 18, 255),
+            });
+
+            float laneWidth = Size.X / 4;
+
+            for (int i = 1; i < 4; i++)
+            {
+                AddInternal(new Box
+                {
+                    Position = new Vector2(i * laneWidth, 0),
+                    Size = new Vector2(1, Size.Y),
+                    Colour = new Color4(42, 42, 46, 255),
+                });
+            }
+
+            // Judgement line.
+            AddInternal(new Box
+            {
+                Position = new Vector2(0, 94),
+                Size = new Vector2(Size.X, 2),
+                Colour = new Color4(225, 225, 230, 255),
+            });
+
+            (int lane, float y)[] notes =
+            {
+                (1, 12),
+                (2, 40),
+                (0, 64),
+                (3, 28),
+            };
+
+            foreach (var note in notes)
+            {
+                float x = note.lane * laneWidth;
+
+                switch (style)
+                {
+                    case PracticeGameplaySkin.Bar:
+                        AddInternal(new Container
+                        {
+                            Position = new Vector2(x + 5, note.y),
+                            Size = new Vector2(laneWidth - 10, 10),
+                            Masking = true,
+                            CornerRadius = 3,
+                            Child = new Box
+                            {
+                                RelativeSizeAxes = Axes.Both,
+                                Colour = Color4.White,
+                            }
+                        });
+                        break;
+
+                    case PracticeGameplaySkin.Circle:
+                        AddInternal(new CircularContainer
+                        {
+                            Position = new Vector2(x + (laneWidth - 12) / 2, note.y),
+                            Size = new Vector2(12),
+                            Masking = true,
+                            Child = new Box
+                            {
+                                RelativeSizeAxes = Axes.Both,
+                                Colour = Color4.White,
+                            }
+                        });
+                        break;
+
+                    case PracticeGameplaySkin.Owl:
+                        var owl = new Container
+                        {
+                            Position = new Vector2(x + 5, note.y),
+                            Size = new Vector2(laneWidth - 10, 12),
+                            Masking = true,
+                            CornerRadius = 6,
+                            Child = new Box
+                            {
+                                RelativeSizeAxes = Axes.Both,
+                                Colour = Color4.White,
+                            }
+                        };
+
+                        owl.Add(new FillFlowContainer
+                        {
+                            Anchor = Anchor.Centre,
+                            Origin = Anchor.Centre,
+                            AutoSizeAxes = Axes.Both,
+                            Direction = FillDirection.Horizontal,
+                            Spacing = new Vector2(4, 0),
+                            Children = new Drawable[]
+                            {
+                                new Circle { Size = new Vector2(3, 3), Colour = Color4.Black },
+                                new Circle { Size = new Vector2(3, 3), Colour = Color4.Black },
+                            }
+                        });
+
+                        AddInternal(owl);
+                        break;
+                }
+            }
+        }
+    }
+
+    internal partial class PracticeColorSwatch : OsuClickableContainer
+    {
+        public PracticeColorSwatch(Color4 colour, Action action, float size = 20, bool selected = false)
+        {
+            Size = new Vector2(size);
+            Action = action;
+
+            Masking = true;
+            CornerRadius = size / 3.2f;
+            BorderThickness = selected ? 2 : 1;
+            BorderColour = selected ? PracticeTheme.Accent : PracticeTheme.Border;
+
+            Add(new Box
+            {
+                RelativeSizeAxes = Axes.Both,
+                Colour = colour,
+            });
+        }
+
+        protected override bool OnHover(HoverEvent e)
+        {
+            this.ScaleTo(1.12f, 100, Easing.OutQuint);
+            return base.OnHover(e);
+        }
+
+        protected override void OnHoverLost(HoverLostEvent e)
+        {
+            this.ScaleTo(1f, 100, Easing.OutQuint);
+            base.OnHoverLost(e);
+        }
+    }
+
+    internal partial class PracticeHexTextBox : OsuTextBox
+    {
+        public PracticeHexTextBox()
+        {
+            Height = 32;
+            CornerRadius = 6;
+        }
+
+        protected override float LeftRightPadding => 10;
+
+        [BackgroundDependencyLoader]
+        private void load()
+        {
+            BackgroundUnfocused = PracticeTheme.Surface;
+            BackgroundFocused = PracticeTheme.SurfaceRaised;
+            BackgroundCommit = PracticeTheme.SurfaceRaised;
+            BorderColour = PracticeTheme.Border;
+            Placeholder.Colour = PracticeTheme.TextMuted;
+            Placeholder.Text = "#RRGGBB";
+        }
+    }
+
+    internal partial class PracticeKeyCaptureOverlay : OsuClickableContainer
+    {
+        private readonly Action<InputKey?> onComplete;
+        private bool completed;
+
+        public override bool AcceptsFocus => true;
+
+        public override bool HandleNonPositionalInput => true;
+
+        public PracticeKeyCaptureOverlay(string caption, Action<InputKey?> onComplete)
+        {
+            this.onComplete = onComplete;
+
+            RelativeSizeAxes = Axes.Both;
+            Action = () => finish(null);
+
+            Add(new Box
+            {
+                RelativeSizeAxes = Axes.Both,
+                Colour = new Color4(0, 0, 0, 190),
+            });
+
+            var panel = new PracticePanel(14, PracticeTheme.Surface, border: true)
+            {
+                Anchor = Anchor.Centre,
+                Origin = Anchor.Centre,
+                Width = 430,
+                Height = 158,
+            };
+
+            panel.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.Centre,
+                Origin = Anchor.Centre,
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Bind key", 16, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                    }),
+                    PracticeText.Create(caption, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                    }),
+                    PracticeText.Create("Press a key...", 22, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                        t.Margin = new MarginPadding { Top = 6 };
+                    }),
+                    PracticeText.Create("Escape cancels", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.TopCentre;
+                        t.Origin = Anchor.TopCentre;
+                    }),
+                }
+            });
+
+            Add(panel);
+        }
+
+        protected override void LoadComplete()
+        {
+            base.LoadComplete();
+            Schedule(() => GetContainingFocusManager()?.ChangeFocus(this));
+        }
+
+        private void finish(InputKey? key)
+        {
+            if (completed)
+                return;
+
+            completed = true;
+            onComplete(key);
+        }
+
+        protected override bool OnKeyDown(KeyDownEvent e)
+        {
+            if (e.Repeat)
+                return true;
+
+            if (e.Key == Key.Escape)
+            {
+                finish(null);
+                return true;
+            }
+
+            InputKey key = KeyCombination.FromKey(e.Key);
+
+            if (key != InputKey.None)
+                finish(key);
+
+            return true;
         }
     }
 }

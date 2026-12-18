@@ -111,7 +111,7 @@ namespace osu.Game.Configuration
 
             SetDefault(OsuSetting.AudioOffset, 0, -500.0, 500.0, 1);
 
-            SetDefault(OsuSetting.AutomaticallyAdjustBeatmapOffset, false);
+            SetDefault(OsuSetting.AutomaticallyAdjustBeatmapOffset, true);
 
             // Input
             SetDefault(OsuSetting.MenuCursorSize, 1.0f, 0.5f, 2f, 0.01f);

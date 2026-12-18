@@ -79,11 +79,6 @@ namespace osu.Game.Screens.Menu
         private IAPIProvider api { get; set; }
 
         [Resolved]
-        private BeatmapManager beatmaps { get; set; }
-
-        private Practice.PracticeMenu practiceMenu;
-
-        [Resolved]
         private Storage storage { get; set; }
 
         [Resolved(canBeNull: true)]
@@ -216,12 +211,14 @@ namespace osu.Game.Screens.Menu
                         }
                     }
                 },
-                supporterDisplay = new SupporterDisplay
-                {
-                    Margin = new MarginPadding(5),
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                },
+                Game.IsRulesetFixed
+                    ? Empty()
+                    : supporterDisplay = new SupporterDisplay
+                    {
+                        Margin = new MarginPadding(5),
+                        Anchor = Anchor.TopLeft,
+                        Origin = Anchor.TopLeft,
+                    },
                 holdToExitGameOverlay?.CreateProxy() ?? Empty()
             });
 
@@ -251,11 +248,6 @@ namespace osu.Game.Screens.Menu
             {
                 buttonsContainer.Alpha = 0;
                 logoTarget.Alpha = 0;
-                AddInternal(practiceMenu = new Practice.PracticeMenu(loadSongSelect, loadPracticeBeatmap, () => settings?.ToggleVisibility(), () =>
-                {
-                    exitConfirmedViaHoldOrClick = true;
-                    this.Exit();
-                }));
             }
 
             reappearSampleSwoosh = audio.Samples.Get(@"Menu/reappear-swoosh");
@@ -391,8 +383,7 @@ namespace osu.Game.Screens.Menu
                 .ScaleTo(0.9f, 1000, Easing.OutQuint)
                 .FadeOut(500, Easing.OutQuint);
 
-            supporterDisplay
-                .FadeOut(500, Easing.OutQuint);
+            supporterDisplay?.FadeOut(500, Easing.OutQuint);
 
             samplePlaybackDisabled.Value = true;
         }
@@ -402,10 +393,7 @@ namespace osu.Game.Screens.Menu
             base.OnResuming(e);
 
             if (Game.IsRulesetFixed)
-            {
                 this.FadeIn(FADE_IN_DURATION, Easing.OutQuint);
-                practiceMenu?.RefreshData();
-            }
 
             // Ensures any playing `ButtonSystem` samples are stopped when returning to MainMenu (as to not overlap with the 'back' sample)
             Buttons.StopSamplePlayback();
@@ -470,8 +458,7 @@ namespace osu.Game.Screens.Menu
             bottomElementsFlow
                 .FadeOut(500, Easing.OutQuint);
 
-            supporterDisplay
-                .FadeOut(500, Easing.OutQuint);
+            supporterDisplay?.FadeOut(500, Easing.OutQuint);
 
             return base.OnExiting(e);
         }
@@ -507,21 +494,7 @@ namespace osu.Game.Screens.Menu
         {
         }
 
-        private void loadPracticeBeatmap(BeatmapInfo beatmap)
-        {
-            if (beatmap == null || !this.IsCurrentScreen())
-                return;
-
-            Beatmap.Value = beatmaps.GetWorkingBeatmap(beatmap);
-            this.Push(new PlayerLoader(() => new Practice.PracticePlayer()));
-        }
-
         private void loadSongSelect() => this.Push(new SoloSongSelect());
-
-        internal void NavigatePracticePage(Practice.PracticePage page)
-        {
-            practiceMenu?.Navigate(page);
-        }
 
         private void loadQuickPlay() => this.Push(new OnlinePlay.Matchmaking.Intro.ScreenIntro(MatchmakingPoolType.QuickPlay));
 
