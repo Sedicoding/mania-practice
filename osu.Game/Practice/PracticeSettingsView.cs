@@ -1482,9 +1482,11 @@ namespace osu.Game.Practice
         }
 
         private string? aiTestStatus;
+        private readonly List<PracticeAISearchBox> aiBoxes = new List<PracticeAISearchBox>();
 
         private Drawable buildAICoachSection()
         {
+            aiBoxes.Clear();
             var config = PracticeAICoach.Load(storage);
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
@@ -1590,6 +1592,9 @@ namespace osu.Game.Practice
 
             flow.Add(createActionRow("Connection test", status, "Test", () =>
             {
+                foreach (var inputBox in aiBoxes)
+                    inputBox.ForceCommit();
+
                 var testConfig = PracticeAICoach.Load(storage);
 
                 if (!testConfig.IsConfigured)
@@ -1661,7 +1666,7 @@ namespace osu.Game.Practice
                 }
             });
 
-            var box = new PracticeSearchBox(title)
+            var box = new PracticeAISearchBox(title)
             {
                 Anchor = Anchor.CentreRight,
                 Origin = Anchor.CentreRight,
@@ -1671,7 +1676,10 @@ namespace osu.Game.Practice
             };
 
             box.Current.Value = value;
+            box.CommitOnFocusLost = true;
+            box.Current.BindValueChanged(e => onCommit(e.NewValue ?? string.Empty));
             box.OnCommit += (_, _) => onCommit(box.Current.Value ?? string.Empty);
+            aiBoxes.Add(box);
             row.Add(box);
             return row;
         }
@@ -2154,9 +2162,18 @@ namespace osu.Game.Practice
         }
     }
 
-    internal partial class PracticeHexTextBox : OsuTextBox
+    internal partial class PracticeAISearchBox : PracticeSearchBox
     {
-        public PracticeHexTextBox()
+        public PracticeAISearchBox(string placeholder)
+            : base(placeholder)
+        {
+        }
+
+        public void ForceCommit() => Commit();
+    }
+
+    internal partial class PracticeHexTextBox : OsuTextBox
+    {        public PracticeHexTextBox()
         {
             Height = 32;
             CornerRadius = 6;
