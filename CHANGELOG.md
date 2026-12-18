@@ -4,7 +4,7 @@ This document records everything implemented in the `mania.practice` fork of osu
 
 ## Project summary
 
-`mania.practice` is an offline, monochrome osu!mania practice client built on osu!lazer. It uses a dedicated root screen instead of osu!'s main menu, local-only scores/storage, a native settings UI, VSRG pattern analysis, three built-in black-and-white gameplay skins, a custom loading screen, and native Results/Profile/Guide/Coach screens.
+`mania.practice` is an offline, monochrome osu!mania practice client built on osu!lazer. It uses a dedicated root screen instead of osu!'s main menu, local-only scores/storage, a native settings UI, VSRG pattern analysis, four built-in gameplay skins with osu! skin compatibility, a custom loading screen, song previews, and native Results/Profile/Guide/Coach screens.
 
 - Target: Windows desktop (`mania.Practice.Desktop`).
 - Ruleset fixed to `mania`; native mania charts and supported standard-to-mania converts are included.
@@ -126,6 +126,36 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - Sidebar pages are created fresh on each navigation (fixed an `ObjectDisposedException` caused by reusing cached views after `Clear()`).
 - Input `overlayLayer` in Library starts hidden (`Alpha = 0`) and is only shown for the new-collection dialog.
 
+## Reference skins, loader and navigation fixes
+
+- `PracticePlayerLoader` is now a full opaque replacement for the upstream osu! player loader: the practice overlay background is opaque and upstream loader visuals are suppressed (`PlayerLoader.ShowDefaultContent`), so nothing from osu!'s loader bleeds through.
+- Loader metadata now uses unicode title/artist when available, derives the key count from the mania ruleset variant, and resolves the live mania star rating through `BeatmapDifficultyCache` instead of displaying the stored (often osu!standard) `StarRating`.
+- `PracticeDataStore` resolves mania star ratings for standard-to-mania converts in the background and no longer treats converted beatmaps' original-ruleset star ratings as mania ratings. This also fixes Library/Overview star numbers and star filtering for converts.
+- Skins: added the **Arrow** gameplay skin (green arrow notes and outlined arrow receptors; four-key lanes use left, down, up and right arrows) and redesigned **Circle** to match the reference (large white circular notes, circular outlined receptors with pressed fill, slim white hold body with grey border on a black playfield).
+- Practice playfields now use custom dark stage/column backgrounds, dedicated receptors in the hit-target layer, and no upstream Argon key-area icons. Notes/receptors are cleaned up across all four skins.
+- Settings → Skins now shows four preview cards in a 2×2 grid.
+- On exiting gameplay/loader, `PracticeMainScreen.OnResuming` returns to the page the player came from (Library/song select) instead of always navigating Home.
+
+## Song previews, osu! skin compatibility and pattern calculator v3
+
+- **Song previews**: selecting/tapping a song in the Library now plays its audio preview (using the beatmap's preview time, looping) with a preview toggle button in the hero header. Tapping the selected song restarts it; switching songs or leaving the Library stops the previous track. No main-menu music was added.
+- **osu! skin compatibility**: added an **osu! skin** mode (`PracticeGameplaySkin.Osu`) plus an installed-skins picker in Settings -> Skins. When selected, mania gameplay uses the upstream `SkinnableDrawable` path for notes, hold bodies, column backgrounds, key areas, hit targets and stage background, so Argon, Classic, Triangles and imported legacy `.osk` skins work. Drag-and-drop `.osk` import is handled by the existing osu! SkinManager. Built-in Owl/Bar/Circle/Arrow continue to use the native practice visuals.
+- **Theme parser fix**: `PracticeTheme.TryParseHex` was passing integer RGB values into `Color4`'s float constructor, turning custom theme colours (e.g. `#08120D`) into white. Custom themes now apply correctly.
+- **Pattern calculation engine v3** (`VSRGPatternClassifier`, `MapAnalysis.CurrentVersion = 3`):
+  - Timing-point aware row/snap analysis (1/1 through 1/24, irregular detection) with BPM-change support.
+  - Explicit detectors for Jumpstreams, Streams, Handstreams/Quadstream, Chordjacks (jump/hand/quad subtypes), single-note Jacks (minijack/long jack), Trills (one/two-hand), Rolls/Staircase, Technical/Dumpstream, Bracket (7K+) and Long Notes/Hybrid LN.
+  - New density/stamina features: average/peak/sustained/burst NPS, RPS, Speed/Stamina/Technical demand, row consistency, snap complexity/distribution, hand balance, column entropy and anchor ratio.
+  - Time-sliced `VSRGPatternSection` profile for coaching, recommendations and future gameplay hooks.
+  - Library Technical Breakdown now shows all 10 pattern bars plus sustained NPS, LN coverage, hand balance and max jack; tags are richer and capped at 6.
+  - Design/methodology write-up in `docs/PATTERN_CALCULATION.md`, including future gameplay integration plan (density curve, stamina model, per-pattern accuracy, section loops, rate/HT recommendations).
+
+## Pattern counts and interactive chart preview
+
+- **Counted metrics (analysis v4)**: `VSRGPatternClassifier` / `MapAnalysis` now count Rice (tap notes), Hands (3-note chords), Jumps, Quads, Holds (all LN objects), Long Notes (holds >= 500 ms), Hold Rows, and explicit run counts for Pure Streams, Jumpstreams (stream + jumps), Handstreams (stream + hands), Chordstreams (combined), Chordjacks, Trills, Rolls/Staircases, Jacks/Minijacks and Technical/Dumpstream. Jumpstream and Handstream runs are counted separately from pure streams, chordstreams combine jump+hand runs, and stream-family total is exposed as Streams.
+- **On-screen metrics**: Library → Overview and Chart Preview show a new **Pattern Counts** card with 8 headline tiles (Rice, Hands, Holds, Long Notes, Streams, Jumps, Quads, Chordstreams) plus a two-column Pattern Breakdown list with run counts and note-share percentages. Results → Analysis also shows a compact Pattern Counts card.
+- **Interactive chart preview (Etterna-style, no replay)**: the old Note Density tab is now **Chart Preview** (`PracticeChartPreview.cs`). It loads playable mania objects and the beatmap's real Track, renders notes in a mini playfield synced to audio (rice white, jumps blue, hands green, quads amber, hold bodies accent), and supports Play/Pause, Start, -5s/+5s, Prev/Next section, draggable timeline scrubber, section markers and clickable section chips that jump directly to analysed timestamps and play. Current timestamp, section name and section NPS update live. Opening Chart Preview stops the Library song-preview track and closes it cleanly on tab/song change.
+- `docs/PATTERN_CALCULATION.md` updated with the counted-metric definitions and chart preview design.
+
 ## Key files
 
 | Area | Files |
@@ -135,7 +165,7 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 | Data / analysis | `PracticeDataStore.cs`, `VSRGPatternClassifier.cs`, `PracticeAutoOffset.cs` |
 | Views | `PracticeHomeView.cs`, `PracticeLibraryView.cs`, `PracticeStatisticsView.cs`, `PracticeGuideView.cs`, `PracticeCoachView.cs`, `PracticeSettingsView.cs`, `PracticeResultsScreen.cs` |
 | Loader | `PracticePlayerLoader.cs` |
-| Skins | `PracticeSkinState.cs`, `osu.Game.Rulesets.Mania/Objects/Drawables/PracticeManiaPieces.cs`, modified `DrawableNote.cs`, `DrawableHoldNote.cs`, `Column.cs`, `DefaultManiaJudgementPiece.cs` |
+| Skins | `PracticeSkinState.cs`, `osu.Game.Rulesets.Mania/Objects/Drawables/PracticeManiaPieces.cs`, `PracticeManiaPlayfieldPieces.cs`, modified `DrawableNote.cs`, `DrawableHoldNote.cs`, `Column.cs`, `ColumnHitObjectArea.cs`, `Stage.cs`, `DefaultManiaJudgementPiece.cs` |
 | Upstream tweaks | `osu.Game/OsuGame.cs`, `osu.Game/Screens/Menu/MainMenu.cs`, `osu.Game/Configuration/OsuConfigManager.cs` |
 
 ## Local data files (practice storage)
@@ -149,7 +179,7 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 
 1. **Gameplay HUD / pause / fail overlay are still upstream osu! UI.** The custom loader is native, but failing shows the yellow/red osu! fail overlay, and in-game HUD/pause visuals/combo counter are still osu!-styled. Replacing them with minimalist monochrome versions is a natural next step.
 2. **Gameplay skins cover notes/playfield/judgement text only.** Column hit-target/key-area insets and any remaining upstream HUD elements should be audited in Bar/Owl/Circle.
-3. **Pattern detection is heuristic.** It is local and non-persistent (version constant `MapAnalysis.CurrentVersion = 2`). Accuracy per pattern is not real per-hit accuracy; Profile pattern performance is a weighted estimate from local scores, and Results shows pattern composition. A persistent versioned analysis cache and richer per-hit timing/pattern attribution are future work.
+3. **Pattern detection is heuristic.** It is local and non-persistent (version constant `MapAnalysis.CurrentVersion = 4`); the v4 engine adds counted rice/hand/hold/LN/chord/pattern-run metrics on top of the timing-point-aware detectors, demand metrics and section profiles (see `docs/PATTERN_CALCULATION.md`). Accuracy per pattern is not real per-hit accuracy; Profile pattern performance is a weighted estimate from local scores, and Results shows pattern composition. A persistent versioned analysis cache and per-hit timing/pattern attribution are future work.
 4. **Auto offset needs live HitEvents.** Persisted Realm scores ignore `HitEvents`, so calibration only collects samples on the live Results pass. If Results is skipped, no sample is collected.
 5. **Guide content can be expanded further.** The user mentioned providing more detailed source material later. Do not reuse copyrighted/reference images directly; `PracticePatternDiagram` is the approved original illustration approach. The VSRG Profiles PDF and Pattern Repository image the user supplied are reference material only and are not stored in the repository.
 6. **Mania settings access uses reflection** to avoid adding a circular project reference from `osu.Game` to `osu.Game.Rulesets.Mania`. Re-verify setting/enum names if updating osu!lazer.

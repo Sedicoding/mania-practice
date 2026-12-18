@@ -9,6 +9,8 @@ namespace osu.Game.Practice
         Owl,
         Bar,
         Circle,
+        Arrow,
+        Osu,
     }
 
     /// <summary>
@@ -20,11 +22,18 @@ namespace osu.Game.Practice
 
         public static PracticeGameplaySkin Current { get; private set; } = PracticeGameplaySkin.Bar;
 
+        /// <summary>
+        /// Whether gameplay should draw the built-in practice skins instead of the selected osu! skin from <c>SkinManager</c>.
+        /// </summary>
+        public static bool UsesPracticeVisuals => Current != PracticeGameplaySkin.Osu;
+
         public static string DisplayName(PracticeGameplaySkin skin) => skin switch
         {
             PracticeGameplaySkin.Owl => "Owl",
             PracticeGameplaySkin.Bar => "Bar",
             PracticeGameplaySkin.Circle => "Circle",
+            PracticeGameplaySkin.Arrow => "Arrow",
+            PracticeGameplaySkin.Osu => "osu! skin",
             _ => skin.ToString(),
         };
 

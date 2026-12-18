@@ -28,6 +28,8 @@ namespace osu.Game.Practice
 
         public PracticeMenu Menu { get; private set; } = null!;
 
+        private PracticePage returnPage = PracticePage.Home;
+
         public override bool HideOverlaysOnEnter => true;
 
         public override bool AllowUserExit => false;
@@ -58,7 +60,8 @@ namespace osu.Game.Practice
             base.OnResuming(e);
             this.FadeIn(180, Easing.OutQuint);
             Menu.RefreshData();
-            Menu.Navigate(PracticePage.Home);
+            Menu.Navigate(returnPage);
+            returnPage = PracticePage.Home;
         }
 
         public override bool OnExiting(ScreenExitEvent e)
@@ -98,6 +101,7 @@ namespace osu.Game.Practice
             if (beatmap == null)
                 return;
 
+            returnPage = Menu.CurrentPage;
             Beatmap.Value = beatmaps.GetWorkingBeatmap(beatmap, refetch: true);
             this.Push(new PracticePlayerLoader(() => new PracticePlayer()));
         }

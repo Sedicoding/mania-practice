@@ -64,7 +64,12 @@ namespace osu.Game.Practice
             Creator = beatmap.Metadata.Author.Username;
             DifficultyName = string.IsNullOrWhiteSpace(beatmap.DifficultyName) ? "Normal" : beatmap.DifficultyName;
             KeyCount = maniaRuleset.GetVariantForBeatmap(beatmap);
-            Stars = beatmap.StarRating > 0 ? beatmap.StarRating : -1;
+
+            // Converted beatmaps carry the star rating of their original ruleset (e.g. osu!standard),
+            // not the mania rating shown and played in this client. Those are resolved through the mania difficulty cache instead.
+            Stars = beatmap.Ruleset.ShortName.Equals(PracticeGame.ruleset_name, StringComparison.OrdinalIgnoreCase) && beatmap.StarRating > 0
+                ? beatmap.StarRating
+                : -1;
             Bpm = beatmap.BPM;
             Length = beatmap.Length;
 
@@ -88,7 +93,7 @@ namespace osu.Game.Practice
 
     internal sealed class MapAnalysis
     {
-        public const int CurrentVersion = 2;
+        public const int CurrentVersion = 4;
 
         public int Version { get; init; } = CurrentVersion;
         public int TotalNotes { get; init; }
@@ -107,6 +112,41 @@ namespace osu.Game.Practice
         public int MaxChordSize { get; init; }
         public int MaxJackRun { get; init; }
         public double[] Timeline { get; init; } = Array.Empty<double>();
+        public IReadOnlyList<VSRGPatternSection> PatternSections { get; init; } = Array.Empty<VSRGPatternSection>();
+        public double Confidence { get; init; }
+        public double SustainedNps { get; init; }
+        public double BurstNps { get; init; }
+        public double TrillRatio { get; init; }
+        public double HandBalance { get; init; }
+        public double ColumnEntropy { get; init; }
+        public double AnchorRatio { get; init; }
+        public double HoldDurationRatio { get; init; }
+        public double LnCoverageRatio { get; init; }
+        public double AverageHoldDurationMs { get; init; }
+        public int MaxSimultaneousHolds { get; init; }
+        public double SpeedDemand { get; init; }
+        public double StaminaDemand { get; init; }
+        public double TechnicalDemand { get; init; }
+        public int TapNoteCount { get; init; }
+        public int HoldNoteCount { get; init; }
+        public int LongHoldNoteCount { get; init; }
+        public int HoldRowCount { get; init; }
+        public int SingleRowCount { get; init; }
+        public int JumpChordCount { get; init; }
+        public int HandChordCount { get; init; }
+        public int QuadChordCount { get; init; }
+        public int ChordRowCount { get; init; }
+        public int PureStreamRunCount { get; init; }
+        public int JumpstreamRunCount { get; init; }
+        public int HandstreamRunCount { get; init; }
+        public int ChordstreamRunCount { get; init; }
+        public int ChordjackRunCount { get; init; }
+        public int TrillRunCount { get; init; }
+        public int RollRunCount { get; init; }
+        public int JackRunCount { get; init; }
+        public int TechnicalRunCount { get; init; }
+        public int StreamFamilyRunCount { get; init; }
+        public int StreamFamilyNoteCount { get; init; }
 
         public string DominantPattern => DominantSkillset;
 
@@ -168,6 +208,10 @@ namespace osu.Game.Practice
 
             loadScores();
             loadCollections();
+
+            // Resolve mania difficulty ratings for converted beatmaps in the background so filters and statistics use the correct values.
+            foreach (var entry in Entries)
+                RequestDifficulty(entry, _ => { });
 
             Changed?.Invoke();
         }
@@ -359,8 +403,7 @@ namespace osu.Game.Practice
                 return;
             }
 
-            if (!pendingDifficulty.TryAdd(entry.Beatmap.ID, 0))
-                return;
+            pendingDifficulty.TryAdd(entry.Beatmap.ID, 0);
 
             var ruleset = ManiaRuleset ?? entry.Beatmap.Ruleset;
 
@@ -474,7 +517,7 @@ namespace osu.Game.Practice
 
                 double holdRatio = totalNotes == 0 ? 0 : holdNotes / (double)totalNotes;
 
-                var profile = VSRGPatternClassifier.Analyze(objects, entry.KeyCount, entry.Bpm);
+                var profile = VSRGPatternClassifier.Analyze(objects, entry.KeyCount, entry.Bpm, playable.ControlPointInfo?.TimingPoints);
 
                 string dominant = profile?.DominantPattern ?? "Streams";
                 IReadOnlyDictionary<string, double> patternScores = profile?.Scores
@@ -498,6 +541,41 @@ namespace osu.Game.Practice
                     MaxChordSize = profile?.MaxChordSize ?? groups.Max(g => g.Count()),
                     MaxJackRun = profile?.MaxJackRun ?? 1,
                     Timeline = timeline,
+                    PatternSections = profile?.Sections ?? Array.Empty<VSRGPatternSection>(),
+                    Confidence = profile?.Confidence ?? 0,
+                    SustainedNps = profile?.SustainedNps ?? 0,
+                    BurstNps = profile?.BurstNps ?? 0,
+                    TrillRatio = profile?.TrillRatio ?? 0,
+                    HandBalance = profile?.HandBalance ?? 0,
+                    ColumnEntropy = profile?.ColumnEntropy ?? 0,
+                    AnchorRatio = profile?.AnchorRatio ?? 0,
+                    HoldDurationRatio = profile?.HoldDurationRatio ?? 0,
+                    LnCoverageRatio = profile?.LnCoverageRatio ?? 0,
+                    AverageHoldDurationMs = profile?.AverageHoldDurationMs ?? 0,
+                    MaxSimultaneousHolds = profile?.MaxSimultaneousHolds ?? 0,
+                    SpeedDemand = profile?.SpeedDemand ?? 0,
+                    StaminaDemand = profile?.StaminaDemand ?? 0,
+                    TechnicalDemand = profile?.TechnicalDemand ?? 0,
+                    TapNoteCount = profile?.TapNoteCount ?? (totalNotes - holdNotes),
+                    HoldNoteCount = profile?.HoldNoteCount ?? holdNotes,
+                    LongHoldNoteCount = profile?.LongHoldNoteCount ?? 0,
+                    HoldRowCount = profile?.HoldRowCount ?? 0,
+                    SingleRowCount = profile?.SingleRowCount ?? 0,
+                    JumpChordCount = profile?.JumpChordCount ?? 0,
+                    HandChordCount = profile?.HandChordCount ?? 0,
+                    QuadChordCount = profile?.QuadChordCount ?? 0,
+                    ChordRowCount = profile?.ChordRowCount ?? 0,
+                    PureStreamRunCount = profile?.PureStreamRunCount ?? 0,
+                    JumpstreamRunCount = profile?.JumpstreamRunCount ?? 0,
+                    HandstreamRunCount = profile?.HandstreamRunCount ?? 0,
+                    ChordstreamRunCount = profile?.ChordstreamRunCount ?? 0,
+                    ChordjackRunCount = profile?.ChordjackRunCount ?? 0,
+                    TrillRunCount = profile?.TrillRunCount ?? 0,
+                    RollRunCount = profile?.RollRunCount ?? 0,
+                    JackRunCount = profile?.JackRunCount ?? 0,
+                    TechnicalRunCount = profile?.TechnicalRunCount ?? 0,
+                    StreamFamilyRunCount = profile?.StreamFamilyRunCount ?? 0,
+                    StreamFamilyNoteCount = profile?.StreamFamilyNoteCount ?? 0,
                 };
             }
             catch (Exception ex)

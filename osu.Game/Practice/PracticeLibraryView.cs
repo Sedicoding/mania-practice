@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using osu.Framework.Allocation;
+using osu.Framework.Audio;
+using osu.Framework.Audio.Track;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
@@ -51,6 +54,15 @@ namespace osu.Game.Practice
         private readonly Action openSongSelect;
         private readonly Action<BeatmapInfo> playBeatmap;
         private readonly Action<string?> openWithFilter;
+
+        [Resolved]
+        private BeatmapManager beatmaps { get; set; } = null!;
+
+        [Resolved]
+        private AudioManager audioManager { get; set; } = null!;
+
+        private Track? previewTrack;
+        private PracticeMapEntry? previewEntry;
 
         private Container sidebar = null!;
         private Container listColumn = null!;
@@ -117,6 +129,84 @@ namespace osu.Game.Practice
             this.openWithFilter = openWithFilter;
 
             RelativeSizeAxes = Axes.Both;
+        }
+
+        protected override void Dispose(bool isDisposing)
+        {
+            StopPreview();
+            base.Dispose(isDisposing);
+        }
+
+        /// <summary>
+        /// Stops any beatmap preview currently playing in the library.
+        /// </summary>
+        public void StopPreview()
+        {
+            previewEntry = null;
+
+            var track = previewTrack;
+            previewTrack = null;
+
+            if (track == null)
+                return;
+
+            try
+            {
+                track.Stop();
+                track.Dispose();
+            }
+            catch
+            {
+                // Ignore audio teardown failures on track switch or shutdown.
+            }
+        }
+
+        private bool isPreviewPlaying(PracticeMapEntry entry) => previewEntry == entry && previewTrack != null && previewTrack.IsRunning;
+
+        private void togglePreview(PracticeMapEntry entry)
+        {
+            if (isPreviewPlaying(entry))
+                StopPreview();
+            else
+                startPreview(entry, force: true);
+        }
+
+        private void startPreview(PracticeMapEntry entry, bool force = false)
+        {
+            if (!IsLoaded)
+                return;
+
+            // The interactive chart preview owns playback while its tab is open.
+            if (detailTab == LibraryDetailTab.MapPreview)
+                return;
+
+            if (!force && previewEntry == entry && previewTrack != null && previewTrack.IsRunning)
+                return;
+
+            StopPreview();
+
+            try
+            {
+                var workingBeatmap = beatmaps.GetWorkingBeatmap(entry.Beatmap, refetch: true);
+
+                Track? track = workingBeatmap.LoadTrack();
+
+                if (track == null || track.IsDummyDevice)
+                    return;
+
+                // PrepareTrackForPreview reads WorkingBeatmap.Track, so it has to happen after LoadTrack().
+                workingBeatmap.PrepareTrackForPreview(true);
+
+                track.Volume.Value = Math.Clamp(audioManager.VolumeTrack.Value, 0, 1);
+                previewTrack = track;
+                previewEntry = entry;
+                track.Restart();
+            }
+            catch
+            {
+                previewTrack = null;
+                previewEntry = null;
+            }
         }
 
         protected override void LoadComplete()
@@ -947,6 +1037,7 @@ namespace osu.Game.Practice
                 if (selectedEntry != null && !store.Entries.Contains(selectedEntry))
                     selectedEntry = null;
 
+                StopPreview();
                 buildDetail();
                 return;
             }
@@ -974,19 +1065,26 @@ namespace osu.Game.Practice
                 }
             }
 
+            startPreview(selectedEntry);
             buildDetail();
         }
 
         private void selectEntry(PracticeMapEntry entry)
         {
             if (selectedEntry == entry)
+            {
+                // Tapping the already selected song restarts its preview.
+                startPreview(entry, force: true);
+                buildDetail();
                 return;
+            }
 
             selectedEntry = entry;
             foreach (var pair in visibleRows)
                 pair.Value.SetSelected(pair.Key == entry);
 
             detailTab = LibraryDetailTab.Overview;
+            startPreview(entry);
             buildDetail();
         }
 
@@ -996,6 +1094,9 @@ namespace osu.Game.Practice
                 return;
 
             detailHost.Clear();
+
+            if (detailTab == LibraryDetailTab.MapPreview)
+                StopPreview();
 
             if (selectedEntry == null)
             {
@@ -1105,6 +1206,26 @@ namespace osu.Game.Practice
                 }
             };
 
+            bool previewPlaying = isPreviewPlaying(entry);
+            var previewToggle = new PracticeHoverContainer(new Color4(0, 0, 0, 0.42f), new Color4(0, 0, 0, 0.65f), 8, true)
+            {
+                Width = 40,
+                Height = 40,
+                Action = () =>
+                {
+                    if (detailTab == LibraryDetailTab.MapPreview)
+                        return;
+
+                    togglePreview(entry);
+                    buildDetail();
+                }
+            };
+            previewToggle.Content.Add(PracticeText.Icon(previewPlaying ? FontAwesome.Solid.Pause : FontAwesome.Solid.Play, 13, Color4.White).With(i =>
+            {
+                i.Anchor = Anchor.Centre;
+                i.Origin = Anchor.Centre;
+            }));
+
             bool isFavourite = store.IsFavourite(entry);
             var favourite = new PracticeHoverContainer(new Color4(0, 0, 0, 0.42f), new Color4(0, 0, 0, 0.65f), 8, true)
             {
@@ -1127,7 +1248,11 @@ namespace osu.Game.Practice
             {
                 Width = 118,
                 Height = 42,
-                Action = () => playBeatmap(entry.Beatmap),
+                Action = () =>
+                {
+                    StopPreview();
+                    playBeatmap(entry.Beatmap);
+                },
             };
             play.Content.Add(PracticeText.Icon(FontAwesome.Solid.Play, 11, PracticeTheme.AccentText).With(i =>
             {
@@ -1142,6 +1267,9 @@ namespace osu.Game.Practice
                 t.Margin = new MarginPadding { Left = 14 };
             }));
 
+            previewToggle.Anchor = Anchor.CentreRight;
+            previewToggle.Origin = Anchor.CentreRight;
+            previewToggle.Position = new Vector2(-182, 0);
             favourite.Anchor = Anchor.CentreRight;
             favourite.Origin = Anchor.CentreRight;
             favourite.Position = new Vector2(-130, 0);
@@ -1151,6 +1279,7 @@ namespace osu.Game.Practice
             header.AddRange(new Drawable[]
             {
                 titleFlow,
+                previewToggle,
                 favourite,
                 play,
             });
@@ -1196,7 +1325,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     createDetailTab("Overview", LibraryDetailTab.Overview),
-                    createDetailTab("Note Density", LibraryDetailTab.MapPreview),
+                    createDetailTab("Chart Preview", LibraryDetailTab.MapPreview),
                     createDetailTab("Accuracy", LibraryDetailTab.Accuracy),
                     createDetailTab("Details", LibraryDetailTab.Details),
                 }
@@ -1225,6 +1354,11 @@ namespace osu.Game.Practice
                 Height = 38,
                 Action = () =>
                 {
+                    if (tab == LibraryDetailTab.MapPreview)
+                        StopPreview();
+                    else if (selectedEntry != null && !isPreviewPlaying(selectedEntry))
+                        startPreview(selectedEntry);
+
                     detailTab = tab;
                     buildDetail();
                 },
@@ -1273,13 +1407,18 @@ namespace osu.Game.Practice
             {
                 case LibraryDetailTab.Overview:
                     content.Add(buildTechnicalPanel(entry));
+                    content.Add(buildPatternCountsPanel(entry));
                     content.Add(buildMapPreviewPanel(entry, compact: false));
                     content.Add(buildAccuracyPanel(entry));
                     break;
 
                 case LibraryDetailTab.MapPreview:
+                    content.Add(new PracticeChartPreview(entry)
+                    {
+                        RelativeSizeAxes = Axes.X,
+                    });
+                    content.Add(buildPatternCountsPanel(entry));
                     content.Add(buildMapPreviewPanel(entry, compact: true));
-                    content.Add(buildTechnicalPanel(entry));
                     break;
 
                 case LibraryDetailTab.Accuracy:
@@ -1391,7 +1530,9 @@ namespace osu.Game.Practice
                 };
 
                 right.Add(createMetricPair("BPM", PracticeTheme.Num(entry.Bpm, "0.##"), "NPS (Avg)", PracticeTheme.Num(analysis.AverageNps)));
-                right.Add(createMetricPair("NPS (Peak)", PracticeTheme.Num(analysis.PeakNps), "Chord Ratio", $"{analysis.ChordRatio * 100:0}%"));
+                right.Add(createMetricPair("NPS (Peak)", PracticeTheme.Num(analysis.PeakNps), "NPS (Sustained)", PracticeTheme.Num(analysis.SustainedNps)));
+                right.Add(createMetricPair("Chord Ratio", $"{analysis.ChordRatio * 100:0}%", "LN Coverage", $"{analysis.LnCoverageRatio * 100:0}%"));
+                right.Add(createMetricPair("Max Jack", $"{analysis.MaxJackRun}x", "Hand Balance", $"{analysis.HandBalance * 100:0}%"));
                 right.Add(new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
@@ -1430,7 +1571,7 @@ namespace osu.Game.Practice
                 var body = new Container
                 {
                     RelativeSizeAxes = Axes.X,
-                    Height = 324,
+                    Height = 450,
                     Children = new Drawable[]
                     {
                         left,
@@ -1487,6 +1628,219 @@ namespace osu.Game.Practice
                     }),
                 }
             };
+        }
+
+        private Drawable buildPatternCountsPanel(PracticeMapEntry entry)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
+            };
+
+            var root = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 12),
+            };
+
+            var titleRow = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 22,
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Pattern Counts", 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                    {
+                        t.Anchor = Anchor.CentreLeft;
+                        t.Origin = Anchor.CentreLeft;
+                    }),
+                    PracticeText.Create("Rice, chords, streams, holds and long notes counted from playable objects", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.CentreRight;
+                        t.Origin = Anchor.CentreRight;
+                    }),
+                }
+            };
+
+            root.Add(titleRow);
+
+            var analysis = entry.Analysis;
+
+            if (analysis == null)
+            {
+                root.Add(new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 58,
+                    Child = PracticeText.Create(entry.AnalysisUnavailable ? "This beatmap has no playable notes to count." : "Counting notes and patterns...", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    {
+                        t.Anchor = Anchor.Centre;
+                        t.Origin = Anchor.Centre;
+                    })
+                });
+
+                panel.Add(root);
+                return panel;
+            }
+
+            var tiles = new (string title, int value, string subtitle)[]
+            {
+                ("Rice", analysis.TapNoteCount, "tap notes"),
+                ("Hands", analysis.HandChordCount, "3-note chords"),
+                ("Holds", analysis.HoldNoteCount, "hold notes (LN)"),
+                ("Long Notes", analysis.LongHoldNoteCount, "holds ≥ 500 ms"),
+                ("Streams", analysis.StreamFamilyRunCount, "stream pattern runs"),
+                ("Jumps", analysis.JumpChordCount, "2-note chords"),
+                ("Quads", analysis.QuadChordCount, "4+ note chords"),
+                ("Chordstreams", analysis.ChordstreamRunCount, "jump + hand runs"),
+            };
+
+            var tileRows = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            for (int row = 0; row < 2; row++)
+            {
+                var rowContainer = new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 68,
+                };
+
+                for (int col = 0; col < 4; col++)
+                {
+                    var tile = tiles[row * 4 + col];
+
+                    var tilePanel = new PracticePanel(8, PracticeTheme.SurfaceRaised, border: false)
+                    {
+                        RelativePositionAxes = Axes.X,
+                        RelativeSizeAxes = Axes.X,
+                        Position = new Vector2(col * 0.253f, 0),
+                        Width = 0.241f,
+                        Height = 68,
+                        Padding = new MarginPadding { Horizontal = 10, Vertical = 7 },
+                    };
+
+                    tilePanel.Add(new FillFlowContainer
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 0),
+                        Children = new Drawable[]
+                        {
+                            PracticeText.Create(tile.value.ToString("N0"), 21, PracticeTheme.TextPrimary, FontWeight.Bold),
+                            PracticeText.Create(tile.title, 10, PracticeTheme.TextSecondary, FontWeight.SemiBold),
+                            PracticeText.Create(tile.subtitle, 9, PracticeTheme.TextMuted, FontWeight.Regular),
+                        }
+                    });
+
+                    rowContainer.Add(tilePanel);
+                }
+
+                tileRows.Add(rowContainer);
+            }
+
+            root.Add(tileRows);
+
+            string scoreText(string name)
+            {
+                return analysis.PatternScores.TryGetValue(name, out double score) ? $"{score:0}%" : "0%";
+            }
+
+            static string runText(int runs, string score) => $"{runs} run{(runs == 1 ? string.Empty : "s")} · {score}";
+
+            double chordstreamScore = (analysis.PatternScores.TryGetValue("Jumpstreams", out double jsScore) ? jsScore : 0)
+                                      + (analysis.PatternScores.TryGetValue("Handstreams", out double hsScore) ? hsScore : 0);
+
+            var breakdownItems = new (string label, string value)[]
+            {
+                ("Pure Streams", runText(analysis.PureStreamRunCount, scoreText("Streams"))),
+                ("Jumpstreams (stream + jumps)", runText(analysis.JumpstreamRunCount, scoreText("Jumpstreams"))),
+                ("Handstreams (stream + hands)", runText(analysis.HandstreamRunCount, scoreText("Handstreams"))),
+                ("Chordstreams (jump + hand)", runText(analysis.ChordstreamRunCount, $"{chordstreamScore:0}%")),
+                ("Chordjacks", runText(analysis.ChordjackRunCount, scoreText("Chordjacks"))),
+                ("Trills", runText(analysis.TrillRunCount, scoreText("Trills"))),
+                ("Rolls / Staircases", runText(analysis.RollRunCount, scoreText("Rolls"))),
+                ("Jacks / Minijacks", runText(analysis.JackRunCount, scoreText("Jacks"))),
+                ("Technical / Dumpstream", runText(analysis.TechnicalRunCount, scoreText("Technical"))),
+                ("Hold Rows", $"{analysis.HoldRowCount} row{(analysis.HoldRowCount == 1 ? string.Empty : "s")}"),
+            };
+
+            var breakdownLabel = PracticeText.SectionLabel("Pattern Breakdown");
+            root.Add(breakdownLabel);
+
+            int rowCount = (breakdownItems.Length + 1) / 2;
+            var breakdown = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = rowCount * 27,
+            };
+
+            var leftColumn = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                Width = 0.48f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+            };
+
+            var rightColumn = new FillFlowContainer
+            {
+                RelativePositionAxes = Axes.X,
+                RelativeSizeAxes = Axes.X,
+                Position = new Vector2(0.52f, 0),
+                Width = 0.48f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+            };
+
+            for (int i = 0; i < breakdownItems.Length; i++)
+            {
+                var item = breakdownItems[i];
+
+                var row = new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 23,
+                    Children = new Drawable[]
+                    {
+                        PracticeText.Create(item.label, 10.5f, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                        {
+                            t.Anchor = Anchor.CentreLeft;
+                            t.Origin = Anchor.CentreLeft;
+                        }),
+                        PracticeText.Create(item.value, 10.5f, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                        {
+                            t.Anchor = Anchor.CentreRight;
+                            t.Origin = Anchor.CentreRight;
+                        }),
+                    }
+                };
+
+                if (i < rowCount)
+                    leftColumn.Add(row);
+                else
+                    rightColumn.Add(row);
+            }
+
+            breakdown.AddRange(new Drawable[] { leftColumn, rightColumn });
+            root.Add(breakdown);
+
+            root.Add(PracticeText.Create("Holds count every long-note object; Long Notes counts holds lasting 500 ms or longer. Streams sums stream-family pattern runs.", 9, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            panel.Add(root);
+            return panel;
         }
 
         private Drawable buildMapPreviewPanel(PracticeMapEntry entry, bool compact)

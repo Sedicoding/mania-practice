@@ -73,6 +73,12 @@ namespace osu.Game.Screens.Play
         // We show the previous screen status
         protected override UserActivity? InitialActivity => null;
 
+        /// <summary>
+        /// Whether the default osu! loader visuals (metadata, side settings panel and disclaimers) should be shown.
+        /// Subclasses providing a complete replacement presentation can override this to <c>false</c>.
+        /// </summary>
+        protected virtual bool ShowDefaultContent => true;
+
         protected BeatmapMetadataDisplay MetadataInfo { get; private set; } = null!;
 
         /// <summary>
@@ -515,7 +521,7 @@ namespace osu.Game.Screens.Play
 
             // We need to perform this check here rather than in OnHover as any number of children of VisualSettings
             // may also be handling the hover events.
-            if (inputManager.HoveredDrawables.Contains(VisualSettings) || QuickRestart)
+            if (ShowDefaultContent && (inputManager.HoveredDrawables.Contains(VisualSettings) || QuickRestart))
             {
                 // Preview user-defined background dim and blur when hovered on the visual settings panel.
                 ApplyToBackground(b =>

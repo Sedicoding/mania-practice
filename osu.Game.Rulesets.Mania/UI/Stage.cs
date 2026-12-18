@@ -8,6 +8,7 @@ using osu.Framework.Allocation;
 using osu.Framework.Extensions.ObjectExtensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osu.Game.Practice;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Mania.Objects;
@@ -85,10 +86,15 @@ namespace osu.Game.Rulesets.Mania.UI
                     AutoSizeAxes = Axes.X,
                     Children = new Drawable[]
                     {
-                        new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.StageBackground), _ => new DefaultStageBackground())
-                        {
-                            RelativeSizeAxes = Axes.Both
-                        },
+                        PracticeSkinState.UsesPracticeVisuals
+                            ? (Drawable)new PracticeManiaStageBackground
+                            {
+                                RelativeSizeAxes = Axes.Both
+                            }
+                            : new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.StageBackground), _ => new DefaultStageBackground())
+                            {
+                                RelativeSizeAxes = Axes.Both
+                            },
                         columnBackgrounds = new Container
                         {
                             Name = "Column backgrounds",

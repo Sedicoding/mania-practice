@@ -148,7 +148,7 @@ namespace osu.Game.Practice
             if (value.Length != 6 || !int.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int parsed))
                 return false;
 
-            colour = new Color4((parsed >> 16) & 0xFF, (parsed >> 8) & 0xFF, parsed & 0xFF, 255);
+            colour = new Color4(((parsed >> 16) & 0xFF) / 255f, ((parsed >> 8) & 0xFF) / 255f, (parsed & 0xFF) / 255f, 1f);
             return true;
         }
 

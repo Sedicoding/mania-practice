@@ -11,11 +11,13 @@ using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Framework.Platform;
 using osu.Game.Extensions;
+using osu.Game.Practice;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Rulesets.Mania.Configuration;
 using osu.Game.Rulesets.Mania.Objects;
 using osu.Game.Rulesets.Mania.Objects.Drawables;
 using osu.Game.Rulesets.Mania.Skinning;
+using osu.Game.Rulesets.Mania.Skinning.Default;
 using osu.Game.Rulesets.Mania.UI.Components;
 using osu.Game.Rulesets.Objects.Drawables;
 using osu.Game.Rulesets.UI;
@@ -85,30 +87,43 @@ namespace osu.Game.Rulesets.Mania.UI
         [BackgroundDependencyLoader]
         private void load(GameHost host, ManiaRulesetConfigManager? rulesetConfig)
         {
-            SkinnableDrawable keyArea;
+            Drawable keyArea;
 
             skin.SourceChanged += onSourceChanged;
             onSourceChanged();
+
+            if (PracticeSkinState.UsesPracticeVisuals)
+            {
+                keyArea = new PracticeManiaKeyArea
+                {
+                    RelativeSizeAxes = Axes.Both,
+                };
+            }
+            else
+            {
+                keyArea = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.KeyArea), _ => new DefaultKeyArea())
+                {
+                    RelativeSizeAxes = Axes.Both,
+                };
+            }
 
             InternalChildren = new Drawable[]
             {
                 hitExplosionPool = new DrawablePool<PoolableHitExplosion>(5),
                 sampleTriggerSource = new GameplaySampleTriggerSource(HitObjectContainer),
                 HitObjectArea,
-                keyArea = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.KeyArea), _ => new DefaultKeyArea())
-                {
-                    RelativeSizeAxes = Axes.Both,
-                },
+                keyArea,
                 // For input purposes, the background is added at the highest depth, but is then proxied back below all other elements externally
                 // (see `Stage.columnBackgrounds`).
                 BackgroundContainer,
                 TopLevelContainer
             };
 
-            var background = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.ColumnBackground), _ => new DefaultColumnBackground())
-            {
-                RelativeSizeAxes = Axes.Both,
-            };
+            Drawable background = PracticeSkinState.UsesPracticeVisuals
+                ? new PracticeManiaColumnBackground(PracticeSkinState.Current)
+                : new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.ColumnBackground), _ => new DefaultColumnBackground());
+
+            background.RelativeSizeAxes = Axes.Both;
 
             background.ApplyGameWideClock(host);
             keyArea.ApplyGameWideClock(host);
@@ -128,8 +143,9 @@ namespace osu.Game.Rulesets.Mania.UI
 
         private void onSourceChanged()
         {
-            // The practice client uses minimalist monochrome playfields.
-            AccentColour.Value = Color4.White;
+            // Built-in practice skins use a clean monochrome accent; external osu! skins keep their own accent colour.
+            if (PracticeSkinState.UsesPracticeVisuals)
+                AccentColour.Value = Color4.White;
 
             leftColumnSpacing = skin.GetConfig<ManiaSkinConfigurationLookup, float>(
                                         new ManiaSkinConfigurationLookup(LegacyManiaSkinConfigurationLookups.LeftColumnSpacing, Index))

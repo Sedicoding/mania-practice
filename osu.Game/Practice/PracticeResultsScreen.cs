@@ -636,7 +636,7 @@ namespace osu.Game.Practice
                 var ruleset = Ruleset.Value.CreateInstance();
                 int keyCount = Math.Max(1, ruleset.GetVariantForBeatmap(Beatmap.Value.BeatmapInfo));
                 var playable = Beatmap.Value.GetPlayableBeatmap(Ruleset.Value, Mods.Value);
-                patternProfile = VSRGPatternClassifier.Analyze(playable.HitObjects, keyCount, Beatmap.Value.BeatmapInfo.BPM);
+                patternProfile = VSRGPatternClassifier.Analyze(playable.HitObjects, keyCount, Beatmap.Value.BeatmapInfo.BPM, playable.ControlPointInfo?.TimingPoints);
             }
             catch
             {
@@ -644,6 +644,108 @@ namespace osu.Game.Practice
             }
 
             return patternProfile;
+        }
+
+        private Drawable buildPatternCountsCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 186,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
+            };
+
+            panel.Add(PracticeText.Create("Pattern Counts", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+            {
+                t.Anchor = Anchor.TopLeft;
+                t.Origin = Anchor.TopLeft;
+            }));
+
+            panel.Add(PracticeText.Create("Rice, chords, streams, holds and long notes counted from playable objects", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+            {
+                t.Anchor = Anchor.TopRight;
+                t.Origin = Anchor.TopRight;
+            }));
+
+            var profile = getPatternProfile();
+
+            if (profile == null)
+            {
+                panel.Add(PracticeText.Create("Pattern analysis is unavailable for this chart.", 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                {
+                    t.Anchor = Anchor.TopLeft;
+                    t.Origin = Anchor.TopLeft;
+                    t.Position = new Vector2(0, 36);
+                }));
+                return panel;
+            }
+
+            var tiles = new (string title, int value)[]
+            {
+                ("Rice", profile.TapNoteCount),
+                ("Hands", profile.HandChordCount),
+                ("Holds", profile.HoldNoteCount),
+                ("Long Notes", profile.LongHoldNoteCount),
+                ("Streams", profile.StreamFamilyRunCount),
+                ("Jumps", profile.JumpChordCount),
+                ("Quads", profile.QuadChordCount),
+                ("Chordstreams", profile.ChordstreamRunCount),
+            };
+
+            var grid = new FillFlowContainer
+            {
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Position = new Vector2(0, 36),
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            for (int row = 0; row < 2; row++)
+            {
+                var rowContainer = new Container
+                {
+                    RelativeSizeAxes = Axes.X,
+                    Height = 46,
+                };
+
+                for (int col = 0; col < 4; col++)
+                {
+                    var tile = tiles[row * 4 + col];
+
+                    var cell = new Container
+                    {
+                        RelativePositionAxes = Axes.X,
+                        RelativeSizeAxes = Axes.X,
+                        Position = new Vector2(col * 0.253f, 0),
+                        Width = 0.241f,
+                        Height = 46,
+                        Children = new Drawable[]
+                        {
+                            PracticeText.Create(tile.value.ToString("N0"), 19, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                            {
+                                t.Anchor = Anchor.TopLeft;
+                                t.Origin = Anchor.TopLeft;
+                            }),
+                            PracticeText.Create(tile.title, 10, PracticeTheme.TextSecondary, FontWeight.SemiBold).With(t =>
+                            {
+                                t.Anchor = Anchor.BottomLeft;
+                                t.Origin = Anchor.BottomLeft;
+                                t.Position = new Vector2(0, -1);
+                            }),
+                        }
+                    };
+
+                    rowContainer.Add(cell);
+                }
+
+                grid.Add(rowContainer);
+            }
+
+            panel.Add(grid);
+            return panel;
         }
 
         private Drawable buildPatternCard()
@@ -836,6 +938,7 @@ namespace osu.Game.Practice
             contentHost.Add(buildJudgmentCard());
             contentHost.Add(buildScoreDetailsCard());
             contentHost.Add(buildAnalysisTimingCard());
+            contentHost.Add(buildPatternCountsCard());
         }
 
         private Drawable buildJudgmentCard()

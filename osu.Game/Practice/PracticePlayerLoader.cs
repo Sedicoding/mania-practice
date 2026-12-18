@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using osu.Framework;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
@@ -16,6 +17,8 @@ using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
+using osu.Game.Rulesets;
+using osu.Game.Rulesets.Mods;
 using osu.Game.Screens.Footer;
 using osu.Game.Screens.Menu;
 using osu.Game.Screens.Play;
@@ -35,6 +38,9 @@ namespace osu.Game.Practice
         [Resolved]
         private OsuConfigManager config { get; set; } = null!;
 
+        [Resolved]
+        private RulesetStore rulesets { get; set; } = null!;
+
         private PracticeLoaderOverlay? overlay;
 
         public PracticePlayerLoader(Func<Player> createPlayer)
@@ -44,6 +50,8 @@ namespace osu.Game.Practice
         }
 
         public override bool HideOverlaysOnEnter => true;
+
+        protected override bool ShowDefaultContent => false;
 
         protected override double PlayerPushDelay => 1100;
 
@@ -57,21 +65,23 @@ namespace osu.Game.Practice
         {
             base.LoadComplete();
 
-            MetadataInfo.Hide();
+            var beatmapInfo = Beatmap.Value.BeatmapInfo;
+            int keyCount = getKeyCount(beatmapInfo);
 
-            foreach (var child in InternalChildren.ToArray())
-            {
-                if (child is LogoTrackingContainer || child is GridContainer || child is BeatmapMetadataDisplay)
-                    child.Hide();
-            }
-
-            AddInternal(overlay = new PracticeLoaderOverlay(Beatmap.Value.BeatmapInfo, () => this.Exit(), config)
+            AddInternal(overlay = new PracticeLoaderOverlay(beatmapInfo, keyCount, () => this.Exit(), config)
             {
                 RelativeSizeAxes = Axes.Both,
                 Alpha = 0,
             });
 
             overlay.FadeIn(250, Easing.OutQuint);
+        }
+
+        private int getKeyCount(BeatmapInfo beatmapInfo)
+        {
+            var maniaRuleset = rulesets.GetRuleset(PracticeGame.ruleset_name)?.CreateInstance();
+            int? keyCount = maniaRuleset?.GetVariantForBeatmap(beatmapInfo);
+            return keyCount ?? Math.Max(1, (int)Math.Round(beatmapInfo.Difficulty.CircleSize));
         }
 
         public override void OnResuming(ScreenTransitionEvent e)
@@ -90,15 +100,19 @@ namespace osu.Game.Practice
     internal partial class PracticeLoaderOverlay : CompositeDrawable
     {
         private readonly BeatmapInfo beatmapInfo;
+        private readonly int keyCount;
 
-        public PracticeLoaderOverlay(BeatmapInfo beatmapInfo, Action backAction, OsuConfigManager config)
+        private OsuSpriteText? starsText;
+
+        public PracticeLoaderOverlay(BeatmapInfo beatmapInfo, int keyCount, Action backAction, OsuConfigManager config)
         {
             this.beatmapInfo = beatmapInfo;
+            this.keyCount = keyCount;
 
             AddInternal(new Box
             {
                 RelativeSizeAxes = Axes.Both,
-                Colour = PracticeTheme.WithAlpha(new Color4(8, 8, 10, 255), 0.9f),
+                Colour = new Color4(8, 8, 10, 255),
             });
 
             // Small client brand rather than the osu! logo.
@@ -124,14 +138,45 @@ namespace osu.Game.Practice
             AddInternal(createBackButton(backAction));
         }
 
+        [BackgroundDependencyLoader]
+        private void load(BeatmapDifficultyCache difficultyCache)
+        {
+            var maniaRuleset = rulesets.GetRuleset(PracticeGame.ruleset_name);
+
+            if (maniaRuleset == null)
+                return;
+
+            difficultyCache.GetDifficultyAsync(beatmapInfo, maniaRuleset, Array.Empty<Mod>())
+                           .ContinueWith(task =>
+                           {
+                               if (!task.IsCompletedSuccessfully)
+                                   return;
+
+                               StarDifficulty? difficulty = task.GetResultSafely();
+
+                               if (difficulty == null || IsDisposed)
+                                   return;
+
+                               double stars = difficulty.Value.Stars;
+
+                               Schedule(() =>
+                               {
+                                   if (starsText != null && !IsDisposed)
+                                       starsText.Text = $"{PracticeTheme.Num(stars, "0.##")} ★";
+                               });
+                           }, TaskScheduler.Default);
+        }
+
+        [Resolved]
+        private RulesetStore rulesets { get; set; } = null!;
+
         private Drawable buildBeatmapInfo()
         {
-            string title = beatmapInfo.Metadata.Title;
-            string artist = beatmapInfo.Metadata.Artist;
+            string title = !string.IsNullOrWhiteSpace(beatmapInfo.Metadata.TitleUnicode) ? beatmapInfo.Metadata.TitleUnicode : beatmapInfo.Metadata.Title;
+            string artist = !string.IsNullOrWhiteSpace(beatmapInfo.Metadata.ArtistUnicode) ? beatmapInfo.Metadata.ArtistUnicode : beatmapInfo.Metadata.Artist;
             string creator = beatmapInfo.Metadata.Author.Username;
             string source = beatmapInfo.Metadata.Source;
-            int keyCount = Math.Max(1, (int)Math.Round(beatmapInfo.Difficulty.CircleSize));
-            string stars = beatmapInfo.StarRating > 0 ? PracticeTheme.Num(beatmapInfo.StarRating, "0.##") : "—";
+            starsText = PracticeText.Create("— ★", 10, Color4.White, FontWeight.Medium);
 
             var banner = new Container
             {
@@ -172,7 +217,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     createLoaderPill($"{keyCount}K"),
-                    createLoaderPill($"{stars} ★"),
+                    createLoaderPill(starsText),
                     createLoaderPill(beatmapInfo.DifficultyName),
                 }
             };
@@ -204,7 +249,9 @@ namespace osu.Game.Practice
             };
         }
 
-        private static Container createLoaderPill(string text)
+        private static Container createLoaderPill(string text) => createLoaderPill(PracticeText.Create(text, 10, Color4.White, FontWeight.Medium));
+
+        private static Container createLoaderPill(Drawable content)
         {
             return new Container
             {
@@ -221,7 +268,7 @@ namespace osu.Game.Practice
                         RelativeSizeAxes = Axes.Both,
                         Colour = new Color4(0, 0, 0, 90),
                     },
-                    PracticeText.Create(text, 10, Color4.White, FontWeight.Medium),
+                    content,
                 }
             };
         }

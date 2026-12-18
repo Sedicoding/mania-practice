@@ -104,10 +104,9 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
                     }
                 },
                 bodyContainer = new Container<DrawableHoldNoteBody> { RelativeSizeAxes = Axes.Both },
-                bodyPiece = new PracticeManiaHoldBodyPiece(PracticeSkinState.Current)
-                {
-                    RelativeSizeAxes = Axes.X
-                },
+                bodyPiece = PracticeSkinState.UsesPracticeVisuals
+                    ? new PracticeManiaHoldBodyPiece(PracticeSkinState.Current)
+                    : new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.HoldNoteBody), _ => new DefaultBodyPiece()),
                 tailContainer = new Container<DrawableHoldNoteTail> { RelativeSizeAxes = Axes.Both },
                 slidingSample = new PausableSkinnableSound
                 {

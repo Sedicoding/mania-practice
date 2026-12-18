@@ -62,6 +62,8 @@ namespace osu.Game.Practice
 
         private PracticePage currentPage = PracticePage.Home;
 
+        public PracticePage CurrentPage => currentPage;
+
         private readonly List<PracticeNavButton> topNavButtons = new List<PracticeNavButton>();
         private readonly List<PracticePage> topNavPages = new List<PracticePage>();
         private readonly List<PracticeSidebarButton> sidebarNavButtons = new List<PracticeSidebarButton>();
@@ -371,6 +373,9 @@ namespace osu.Game.Practice
             homeView.Alpha = isHome ? 1 : 0;
             libraryRoot.Alpha = isLibrary ? 1 : 0;
             sidebarRoot.Alpha = isSidebarPage ? 1 : 0;
+
+            if (!isLibrary)
+                libraryView?.StopPreview();
 
             updateNavState();
 
