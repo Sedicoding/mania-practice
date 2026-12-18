@@ -1525,7 +1525,7 @@ namespace osu.Game.Practice
                 aiTestStatus = null;
             }));
 
-            flow.Add(createAITextRow("Model", "Model name served by the endpoint, e.g. llama3.2 or gpt-4o-mini.", config.Model, value =>
+            flow.Add(createAITextRow("Model", "Model name served by the endpoint, e.g. llama3.2, gpt-4o-mini, or openrouter/auto for OpenRouter.", config.Model, value =>
             {
                 config.Model = value.Trim();
                 PracticeAICoach.Save(storage, config);
@@ -1552,6 +1552,15 @@ namespace osu.Game.Practice
                     {
                         config.Endpoint = "http://localhost:11434/v1/chat/completions";
                         config.Model = "llama3.2";
+                        PracticeAICoach.Save(storage, config);
+                        aiTestStatus = null;
+                        buildContent();
+                    }, 28, 8),
+                    new PracticeButton("OpenRouter", () =>
+                    {
+                        config.Endpoint = "https://openrouter.ai/api/v1/chat/completions";
+                        config.Model = "openrouter/auto";
+                        config.Enabled = true;
                         PracticeAICoach.Save(storage, config);
                         aiTestStatus = null;
                         buildContent();

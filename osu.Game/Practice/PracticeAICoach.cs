@@ -160,6 +160,13 @@ namespace osu.Game.Practice
             if (!string.IsNullOrWhiteSpace(config.ApiKey))
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey.Trim());
 
+            if (uri.Host.EndsWith("openrouter.ai", StringComparison.OrdinalIgnoreCase))
+            {
+                // Recommended attribution headers for OpenRouter.
+                request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/Sedicoding/mania-practice");
+                request.Headers.TryAddWithoutValidation("X-Title", "mania.practice");
+            }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
