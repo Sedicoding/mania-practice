@@ -26,6 +26,8 @@ namespace osu.Game.Practice
             "Jumpstreams",
             "Streams",
             "Handstreams",
+            "Jumps",
+            "Hands",
             "Chordjacks",
             "Jacks",
             "Trills",
@@ -110,6 +112,11 @@ namespace osu.Game.Practice
         public int TechnicalRunCount { get; init; }
         public int StreamFamilyRunCount { get; init; }
         public int StreamFamilyNoteCount { get; init; }
+        public double JumpPatternRatio { get; init; }
+        public double HandPatternRatio { get; init; }
+        public int JumpPatternRunCount { get; init; }
+        public int HandPatternRunCount { get; init; }
+        public double IrregularSnapRatio { get; init; }
     }
 
     /// <summary>
@@ -140,6 +147,8 @@ namespace osu.Game.Practice
         private const int category_trill = 5;
         private const int category_roll = 6;
         private const int category_technical = 7;
+        private const int category_jump = 8;
+        private const int category_hand = 9;
 
         private static readonly string[] category_pattern_names =
         {
@@ -151,6 +160,8 @@ namespace osu.Game.Practice
             "Trills",
             "Rolls",
             "Technical",
+            "Jumps",
+            "Hands",
         };
 
         private static readonly double[] snap_values =
@@ -602,13 +613,25 @@ namespace osu.Game.Practice
                             category[i] = category_handstream;
                         }
                     }
-                    else if (!regular && (chordFraction >= 0.10 || rows[i].Size == 1))
+                    else if (!regular)
                     {
-                        category[i] = category_technical;
                         irregularDenseNotes += rows[i].Size;
 
-                        if (rows[i].Size == 1 && chordFraction < 0.25)
-                            irregularSingleNotes += rows[i].Size;
+                        if (rows[i].Size == 1)
+                        {
+                            category[i] = category_technical;
+
+                            if (chordFraction < 0.25)
+                                irregularSingleNotes += rows[i].Size;
+                        }
+                        else if (rows[i].Size == 2)
+                        {
+                            category[i] = category_jump;
+                        }
+                        else
+                        {
+                            category[i] = category_hand;
+                        }
                     }
                 }
             }
@@ -848,6 +871,19 @@ namespace osu.Game.Practice
             // same run; category is set only once for single runs. For overlapping trill/roll checks above,
             // the later stream/jack pass guards on segCategory == -1.
 
+            // Sparse or non-stream chords outside continuous stream runs are counted as
+            // standalone jump (2 notes) or hand (3+ notes) patterns rather than falling into Technical.
+            for (int i = 0; i < totalRows; i++)
+            {
+                if (category[i] != -1)
+                    continue;
+
+                if (rows[i].Size == 2)
+                    category[i] = category_jump;
+                else if (rows[i].Size >= 3)
+                    category[i] = category_hand;
+            }
+
             // ---------------------------------------------------------------------------------------------
             // 6. Aggregate pattern exposures from the row labels.
             // ---------------------------------------------------------------------------------------------
@@ -855,6 +891,8 @@ namespace osu.Game.Practice
             double streamNotes = 0;
             double handNotes = 0;
             double technicalNotes = 0;
+            double jumpPatternNotes = 0;
+            double handPatternNotes = 0;
 
             int maxChordSize = rows.Max(r => r.Size);
 
@@ -898,6 +936,8 @@ namespace osu.Game.Practice
             int rollRunCount = countCategoryRuns(category_roll);
             int jackRunCount = countCategoryRuns(category_jack);
             int technicalRunCount = countCategoryRuns(category_technical);
+            int jumpPatternRunCount = countCategoryRuns(category_jump);
+            int handPatternRunCount = countCategoryRuns(category_hand);
             int streamFamilyRunCount = pureStreamRunCount + jumpstreamRunCount + handstreamRunCount + trillRunCount + rollRunCount;
             int streamFamilyNoteCount = (int)Math.Round(jumpNotes + streamNotes + handNotes + trillNotes + rollNotes + jackPatternNotes);
 
@@ -920,6 +960,14 @@ namespace osu.Game.Practice
                     case category_technical:
                         technicalNotes += rows[i].Size;
                         break;
+
+                    case category_jump:
+                        jumpPatternNotes += rows[i].Size;
+                        break;
+
+                    case category_hand:
+                        handPatternNotes += rows[i].Size;
+                        break;
                 }
             }
 
@@ -931,6 +979,8 @@ namespace osu.Game.Practice
             double trillShare = trillNotes / totalNotes;
             double rollShare = rollNotes / totalNotes;
             double technicalShare = technicalNotes / totalNotes;
+            double jumpPatternShare = jumpPatternNotes / totalNotes;
+            double handPatternShare = handPatternNotes / totalNotes;
             double chordstreamShare = jumpShare + handShare;
 
             // ---------------------------------------------------------------------------------------------
@@ -1320,11 +1370,11 @@ namespace osu.Game.Practice
             // ---------------------------------------------------------------------------------------------
             // 12. Pattern scores (exposure x intensity, then normalised to 100).
             // ---------------------------------------------------------------------------------------------
-            double lnRaw = holdRatio * 1.35
-                           + lnCoverageRatio * 1.25
-                           + hybridRatio * 0.35
-                           + Math.Min(0.20, maxSimultaneousHolds / 8.0 * 0.20)
-                           + (lnReleaseRate >= 2.0 && holdRatio > 0.08 ? 0.05 : 0);
+            double lnRaw = holdRatio * 0.55
+                           + lnCoverageRatio * 0.50
+                           + hybridRatio * 0.15
+                           + Math.Min(0.08, maxSimultaneousHolds / 8.0 * 0.08)
+                           + (lnReleaseRate >= 2.0 && holdRatio > 0.08 ? 0.03 : 0);
 
             if (holdNotes == 0)
                 lnRaw = 0;
@@ -1332,14 +1382,16 @@ namespace osu.Game.Practice
             double jumpRaw = jumpShare * (1.20 + 0.70 * intensity);
             double streamRaw = streamShare * (1.15 + 0.85 * intensity);
             double handRaw = handShare * (1.35 + 0.75 * intensity);
+            double jumpPatternRaw = jumpPatternShare * (1.10 + 0.55 * intensity);
+            double handPatternRaw = handPatternShare * (1.20 + 0.65 * intensity);
             double chordjackRaw = chordjackShare * (1.50 + 0.60 * intensity);
             double jackRaw = jackShare * (1.35 + 0.60 * intensity) + minijackShare * 0.35 + longJackShare * 0.25;
             double trillRaw = trillShare * (1.25 + 0.60 * intensity);
             double rollRaw = rollShare * (1.15 + 0.60 * intensity);
-            double technicalRaw = technicalShare * 1.50
-                                  + snapComplexity * 0.35
-                                  + irregularSingleNotes / totalNotes * 0.65
-                                  + (minijackShare > 0.04 && trillShare > 0.04 ? 0.12 : 0);
+            double technicalRaw = technicalShare * 1.45
+                                  + snapComplexity * 0.28
+                                  + irregularSingleNotes / totalNotes * 0.75
+                                  + (minijackShare > 0.04 && trillShare > 0.04 ? 0.10 : 0);
             double bracketRaw = safeKeyCount >= 7 ? bracketShare * (0.75 + 0.85 * intensity) : 0;
 
             var raw = new Dictionary<string, double>
@@ -1347,6 +1399,8 @@ namespace osu.Game.Practice
                 ["Jumpstreams"] = Math.Max(0, jumpRaw),
                 ["Streams"] = Math.Max(0, streamRaw),
                 ["Handstreams"] = Math.Max(0, handRaw),
+                ["Jumps"] = Math.Max(0, jumpPatternRaw),
+                ["Hands"] = Math.Max(0, handPatternRaw),
                 ["Chordjacks"] = Math.Max(0, chordjackRaw),
                 ["Jacks"] = Math.Max(0, jackRaw),
                 ["Trills"] = Math.Max(0, trillRaw),
@@ -1401,6 +1455,12 @@ namespace osu.Game.Practice
             if (handShare >= 0.04)
                 tags.Add(intensity >= 0.62 ? "Dense Handstream" : "Light Handstream");
 
+            if (jumpPatternShare >= 0.05)
+                tags.Add("Jump Chords");
+
+            if (handPatternShare >= 0.04)
+                tags.Add("Hand Chords");
+
             if (quadStreamNotes / totalNotes >= 0.01 || (maxChordSize >= 4 && chordstreamShare > 0.1))
                 tags.Add("Quadstream");
 
@@ -1421,7 +1481,7 @@ namespace osu.Game.Practice
             if (irregularSingleNotes / totalNotes >= 0.06)
                 tags.Add("Dumpstream");
 
-            if (technicalShare >= 0.08 || snapComplexity >= 0.45)
+            if (technicalShare >= 0.08 || (technicalShare >= 0.03 && snapComplexity >= 0.50))
                 tags.Add("Technical");
 
             if (safeKeyCount >= 7 && bracketShare >= 0.25)
@@ -1453,7 +1513,7 @@ namespace osu.Game.Practice
             if (orderTagPriority(tags).Count == 0)
                 tags.Add("Light");
 
-            tags = tags.Distinct().OrderBy(tagPriority).Take(6).ToList();
+            tags = tags.Distinct().OrderBy(tagPriority).Take(5).ToList();
 
             // ---------------------------------------------------------------------------------------------
             // 14. Section profile (time slices for coaching, recommendations and future live gameplay).
@@ -1621,6 +1681,11 @@ namespace osu.Game.Practice
                 TechnicalRunCount = technicalRunCount,
                 StreamFamilyRunCount = streamFamilyRunCount,
                 StreamFamilyNoteCount = streamFamilyNoteCount,
+                JumpPatternRatio = jumpPatternShare,
+                HandPatternRatio = handPatternShare,
+                JumpPatternRunCount = jumpPatternRunCount,
+                HandPatternRunCount = handPatternRunCount,
+                IrregularSnapRatio = irregularShare,
             };
         }
 
@@ -1688,6 +1753,8 @@ namespace osu.Game.Practice
                 case "Dense Handstream":
                 case "Light Handstream":
                 case "Quadstream":
+                case "Jump Chords":
+                case "Hand Chords":
                     return 1;
 
                 case "Trills":

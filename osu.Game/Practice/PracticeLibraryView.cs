@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Audio.Track;
@@ -10,6 +11,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Framework.Threading;
 using osu.Game.Beatmaps;
 using osu.Game.Graphics;
@@ -61,8 +63,13 @@ namespace osu.Game.Practice
         [Resolved]
         private AudioManager audioManager { get; set; } = null!;
 
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
         private Track? previewTrack;
         private PracticeMapEntry? previewEntry;
+        private readonly Dictionary<Guid, string> aiPatternExplanations = new Dictionary<Guid, string>();
+        private readonly HashSet<Guid> aiPatternPending = new HashSet<Guid>();
 
         private Container sidebar = null!;
         private Container listColumn = null!;
@@ -1451,18 +1458,12 @@ namespace osu.Game.Practice
                 Height = 22,
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("Technical Breakdown", 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                    PracticeText.Create("MinaCalc Difficulty", 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
                     {
                         t.Anchor = Anchor.CentreLeft;
                         t.Origin = Anchor.CentreLeft;
                     }),
-                    PracticeText.Icon(FontAwesome.Solid.InfoCircle, 11, PracticeTheme.TextMuted).With(i =>
-                    {
-                        i.Anchor = Anchor.CentreLeft;
-                        i.Origin = Anchor.CentreLeft;
-                        i.Position = new Vector2(158, 0);
-                    }),
-                    PracticeText.Create("Detected with VSRG Profiles patterns", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    PracticeText.Create($"Etterna MinaCalc v{MinaCalcInterop.Version} · 93% score goal", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.CentreRight;
                         t.Origin = Anchor.CentreRight;
@@ -1492,7 +1493,7 @@ namespace osu.Game.Practice
                             i.Anchor = Anchor.Centre;
                             i.Origin = Anchor.Centre;
                         }),
-                        PracticeText.Create(entry.AnalysisUnavailable ? "This beatmap has no playable notes to analyse." : "Analyzing beatmap...", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                        PracticeText.Create(entry.AnalysisUnavailable ? "This beatmap has no playable notes to analyse." : "Running MinaCalc...", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                         {
                             t.Anchor = Anchor.Centre;
                             t.Origin = Anchor.Centre;
@@ -1501,8 +1502,15 @@ namespace osu.Game.Practice
                     }
                 });
             }
+            else if (analysis.MinaCalc == null)
+            {
+                root.Add(PracticeText.Create("MinaCalc native library unavailable or this chart could not be calculated.", 11, PracticeTheme.TextMuted, FontWeight.Regular));
+            }
             else
             {
+                var mina = analysis.MinaCalc;
+                double maxValue = Math.Max(1, mina.Values.Max());
+
                 var left = new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
@@ -1512,11 +1520,8 @@ namespace osu.Game.Practice
                     Spacing = new Vector2(0, 2),
                 };
 
-                foreach (string patternName in VSRGPatternProfile.PatternOrder)
-                {
-                    double value = analysis.PatternScores.TryGetValue(patternName, out double detected) ? detected : 0;
-                    left.Add(new PracticeMeterRow(patternName, value, 100, $"{value:0}%"));
-                }
+                foreach (var (name, value) in mina.AsList())
+                    left.Add(new PracticeMeterRow(name, value, maxValue, PracticeTheme.Num(value, "0.##")));
 
                 var right = new FillFlowContainer
                 {
@@ -1542,36 +1547,15 @@ namespace osu.Game.Practice
                     Margin = new MarginPadding { Top = 6 },
                     Children = new Drawable[]
                     {
-                        PracticeText.SectionLabel("Dominant Pattern"),
-                        createPill(analysis.DominantPattern, true),
+                        PracticeText.SectionLabel("Dominant MinaCalc Skillset"),
+                        createPill($"{mina.DominantSkillset} ({mina.Overall:0.##} overall)", true),
                     }
                 });
-
-                if (analysis.PatternTags.Count > 0)
-                {
-                    var tagFlow = new FillFlowContainer
-                    {
-                        RelativeSizeAxes = Axes.X,
-                        AutoSizeAxes = Axes.Y,
-                        Direction = FillDirection.Vertical,
-                        Spacing = new Vector2(0, 5),
-                        Margin = new MarginPadding { Top = 4 },
-                        Children = new Drawable[]
-                        {
-                            PracticeText.SectionLabel("Pattern Tags"),
-                        }
-                    };
-
-                    foreach (string tag in analysis.PatternTags)
-                        tagFlow.Add(createPill(tag));
-
-                    right.Add(tagFlow);
-                }
 
                 var body = new Container
                 {
                     RelativeSizeAxes = Axes.X,
-                    Height = 450,
+                    Height = 356,
                     Children = new Drawable[]
                     {
                         left,
@@ -1658,7 +1642,7 @@ namespace osu.Game.Practice
                         t.Anchor = Anchor.CentreLeft;
                         t.Origin = Anchor.CentreLeft;
                     }),
-                    PracticeText.Create("Rice, chords, streams, holds and long notes counted from playable objects", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    PracticeText.Create("Runs = continuous pattern occurrences · % = note share of family", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.CentreRight;
                         t.Origin = Anchor.CentreRight;
@@ -1766,6 +1750,8 @@ namespace osu.Game.Practice
                 ("Pure Streams", runText(analysis.PureStreamRunCount, scoreText("Streams"))),
                 ("Jumpstreams (stream + jumps)", runText(analysis.JumpstreamRunCount, scoreText("Jumpstreams"))),
                 ("Handstreams (stream + hands)", runText(analysis.HandstreamRunCount, scoreText("Handstreams"))),
+                ("Jump Patterns (isolated jumps)", runText(analysis.JumpPatternRunCount, scoreText("Jumps"))),
+                ("Hand Patterns (isolated hands)", runText(analysis.HandPatternRunCount, scoreText("Hands"))),
                 ("Chordstreams (jump + hand)", runText(analysis.ChordstreamRunCount, $"{chordstreamScore:0}%")),
                 ("Chordjacks", runText(analysis.ChordjackRunCount, scoreText("Chordjacks"))),
                 ("Trills", runText(analysis.TrillRunCount, scoreText("Trills"))),
@@ -1837,10 +1823,220 @@ namespace osu.Game.Practice
             breakdown.AddRange(new Drawable[] { leftColumn, rightColumn });
             root.Add(breakdown);
 
-            root.Add(PracticeText.Create("Holds count every long-note object; Long Notes counts holds lasting 500 ms or longer. Streams sums stream-family pattern runs.", 9, PracticeTheme.TextMuted, FontWeight.Regular));
+            var whyPanel = new PracticePanel(8, PracticeTheme.SurfaceRaised, border: false)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 10, Vertical = 8 },
+            };
+
+            var whyFlow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("MinaCalc summary", 10.5f, PracticeTheme.Accent, FontWeight.SemiBold),
+                }
+            };
+
+            var whyText = new OsuTextFlowContainer(t =>
+            {
+                t.Colour = PracticeTheme.TextSecondary;
+                t.Font = OsuFont.GetFont(size: 10, weight: FontWeight.Regular);
+            })
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+            };
+
+            whyText.AddText(buildMinaSummary(analysis));
+            whyFlow.Add(whyText);
+
+            Guid entryId = entry.Beatmap.ID;
+            var aiConfig = PracticeAICoach.Load(storage);
+            bool aiReady = aiConfig.Enabled && aiConfig.IsConfigured;
+            bool aiPending = aiPatternPending.Contains(entryId);
+            aiPatternExplanations.TryGetValue(entryId, out string? aiExplanation);
+
+            var aiRow = new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Margin = new MarginPadding { Top = 2 },
+                Children = new Drawable[]
+                {
+                    new PracticeButton(aiPending ? "AI thinking..." : (aiReady ? "Explain with AI" : "Set up AI Coach"), () =>
+                    {
+                        if (aiPending)
+                            return;
+
+                        var activeConfig = PracticeAICoach.Load(storage);
+
+                        if (!activeConfig.Enabled || !activeConfig.IsConfigured)
+                        {
+                            aiPatternExplanations[entryId] = "AI Coach is not enabled. Open Settings → AI Coach, enable it and enter an OpenAI-compatible endpoint (for example Ollama at http://localhost:11434/v1/chat/completions or OpenAI at https://api.openai.com/v1/chat/completions).";
+                            Scheduler.Add(buildDetail);
+                            return;
+                        }
+
+                        aiPatternPending.Add(entryId);
+                        Scheduler.Add(buildDetail);
+
+                        string systemPrompt = "You are the AI pattern analyst inside mania.practice, an osu!mania/VSRG practice client. "
+                                              + "Explain pattern breakdowns conservatively, concisely (2-4 short sentences), and only use the supplied statistics. "
+                                              + "Remember: a run is one continuous occurrence of a pattern in consecutive rows; stream-family runs are not the same as note counts; "
+                                              + "jumpstreams = stream + jumps, handstreams = stream + hands, isolated jumps/hands are separate chord patterns; rice = tap notes; long notes = hold notes.";
+
+                        string userPrompt = $"Map: {entry.Title} [{entry.DifficultyName}] by {entry.Creator}, {entry.KeyCount}K, {entry.Bpm:0} BPM.\n"
+                                            + $"MinaCalc: {buildMinaSummary(analysis)}\n"
+                                            + $"Pattern scores: {string.Join(", ", analysis.PatternScores.OrderByDescending(p => p.Value).Select(p => $"{p.Key} {p.Value:0}%"))}.\n"
+                                            + $"Counts: rice {analysis.TapNoteCount}; jumps {analysis.JumpChordCount}; hands {analysis.HandChordCount}; quads {analysis.QuadChordCount}; holds {analysis.HoldNoteCount}; long notes >=500ms {analysis.LongHoldNoteCount}; hold rows {analysis.HoldRowCount}.\n"
+                                            + $"Runs: pure streams {analysis.PureStreamRunCount}; jumpstreams {analysis.JumpstreamRunCount}; handstreams {analysis.HandstreamRunCount}; jump patterns {analysis.JumpPatternRunCount}; hand patterns {analysis.HandPatternRunCount}; chordjacks {analysis.ChordjackRunCount}; trills {analysis.TrillRunCount}; rolls {analysis.RollRunCount}; jacks {analysis.JackRunCount}; technical {analysis.TechnicalRunCount}.\n"
+                                            + $"Metrics: avg NPS {analysis.AverageNps:0.0}; peak {analysis.PeakNps:0.0}; sustained {analysis.SustainedNps:0.0}; chord ratio {analysis.ChordRatio * 100:0}%; LN coverage {analysis.LnCoverageRatio * 100:0}%; technical share {analysis.TechnicalRatio * 100:0}%; snap complexity {analysis.SnapComplexity * 100:0}%; irregular snap intervals {analysis.IrregularSnapRatio * 100:0}%; hybrid LN {analysis.HybridRatio * 100:0}%.\n"
+                                            + $"Tags: {string.Join(", ", analysis.PatternTags)}.\n"
+                                            + "Use MinaCalc values and counts as the authoritative difficulty breakdown; avoid claiming heuristic pattern percentages are exact.\n\n"
+                                            + "Question: explain why this map is classified this way, especially whether it has jump gameplay, technical rhythm, or long notes. Do not invent data.";
+
+                        _ = Task.Run(async () =>
+                        {
+                            string answer;
+
+                            try
+                            {
+                                answer = await PracticeAICoach.AskAsync(activeConfig, systemPrompt, userPrompt);
+                            }
+                            catch (Exception ex)
+                            {
+                                answer = $"AI provider unavailable: {ex.Message} The local rule-based explanation above is still valid.";
+                            }
+
+                            try
+                            {
+                                Scheduler.Add(() =>
+                                {
+                                    aiPatternPending.Remove(entryId);
+                                    aiPatternExplanations[entryId] = answer;
+
+                                    if (IsLoaded && selectedEntry == entry)
+                                        buildDetail();
+                                });
+                            }
+                            catch
+                            {
+                                // Library view was disposed while waiting for the AI response.
+                            }
+                        });
+                    }, 28, 8),
+                }
+            };
+
+            whyFlow.Add(aiRow);
+
+            if (aiPending)
+            {
+                whyFlow.Add(PracticeText.Create("AI Coach is analysing this pattern breakdown...", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+            }
+            else if (!string.IsNullOrWhiteSpace(aiExplanation))
+            {
+                whyFlow.Add(PracticeText.Create("AI Coach", 10, PracticeTheme.Accent, FontWeight.SemiBold));
+
+                var aiTextFlow = new OsuTextFlowContainer(t =>
+                {
+                    t.Colour = PracticeTheme.TextSecondary;
+                    t.Font = OsuFont.GetFont(size: 10, weight: FontWeight.Regular);
+                })
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                };
+
+                aiTextFlow.AddText(aiExplanation!);
+                whyFlow.Add(aiTextFlow);
+            }
+
+            whyPanel.Add(whyFlow);
+            root.Add(whyPanel);
+
+            root.Add(PracticeText.Create("A run is one continuous occurrence of a pattern in consecutive rows (e.g. 12 stream rows = 1 run). Holds = all LN objects; Long Notes = holds ≥ 500 ms; Streams sums stream-family runs.", 9, PracticeTheme.TextMuted, FontWeight.Regular));
 
             panel.Add(root);
             return panel;
+        }
+
+        private static string buildMinaSummary(MapAnalysis a)
+        {
+            var mina = a.MinaCalc;
+
+            if (mina == null)
+                return $"MinaCalc is unavailable. Counts: {a.TapNoteCount} rice, {a.HoldNoteCount} holds, {a.HandChordCount} hands, {a.JumpChordCount} jumps.";
+
+            var scores = mina.AsList()
+                             .Where(p => p.name != "Overall")
+                             .OrderByDescending(p => p.value)
+                             .Take(3)
+                             .Select(p => $"{p.name} {p.value:0.##}");
+
+            return $"MinaCalc overall {mina.Overall:0.##} at 93% score goal. Top skillsets: {string.Join(", ", scores)}. "
+                   + $"Counts: {a.TapNoteCount} rice, {a.HoldNoteCount} holds ({a.LongHoldNoteCount} long notes >=500 ms), {a.HandChordCount} hands, {a.JumpChordCount} jumps, {a.StreamFamilyRunCount} stream runs.";
+        }
+
+        private static string buildPatternExplanation(MapAnalysis a)
+        {
+            string dominant = a.DominantSkillset;
+            double score = a.PatternScores.TryGetValue(dominant, out double value) ? value : 0;
+
+            switch (dominant)
+            {
+                case "Technical":
+                    string technical = $"Technical is dominant ({score:0}% of the profile). {a.TechnicalRatio * 100:0}% of notes were in dense single-note rows with irregular timing or mixed snaps; snap complexity is {a.SnapComplexity * 100:0}% with {a.IrregularSnapRatio * 100:0}% off-grid intervals.";
+                    if (a.TechnicalRunCount == 0 && a.TechnicalRatio > 0)
+                        technical += " The technical share comes mostly from rhythm complexity rather than long technical runs.";
+                    if (a.JumpChordCount > 0)
+                        technical += $" {a.JumpChordCount} jump chords exist, but they are counted in Jump Patterns/Jumpstreams instead of Technical when they are regular chords.";
+
+                    return technical;
+
+                case "Jumps":
+                    return $"Jumps is dominant ({score:0}%): {a.JumpChordCount} two-note jump chords ({a.JumpPatternRunCount} jump runs) act as standalone or syncopated chords outside continuous stream-speed rows. Jumps embedded in a continuous stream cadence are counted as Jumpstreams instead.";
+
+                case "Hands":
+                    return $"Hands is dominant ({score:0}%): {a.HandChordCount} three-note hand chords ({a.HandPatternRunCount} hand runs) appear outside continuous handstream rhythm. Dense continuous hands + streams are counted as Handstreams.";
+
+                case "Jumpstreams":
+                    return $"Jumpstreams is dominant ({score:0}%): {a.JumpstreamRunCount} continuous jumpstream runs combine single-note stream cadence with {a.JumpChordCount} jump chords; {a.JumpstreamRatio * 100:0}% of notes are in jumpstream rows.";
+
+                case "Handstreams":
+                    return $"Handstreams is dominant ({score:0}%): {a.HandstreamRunCount} continuous handstream runs mix hands and streams; {a.HandstreamRatio * 100:0}% of notes are in handstream rows.";
+
+                case "Streams":
+                    return $"Streams is dominant ({score:0}%): {a.PureStreamRunCount} pure single-note stream runs drive the chart at consistent row spacing; trills, rolls and jacks inside streams are counted separately.";
+
+                case "Trills":
+                    return $"Trills is dominant ({score:0}%): {a.TrillRunCount} alternating two-column trill runs; {a.TrillRatio * 100:0}% of notes belong to trill patterns.";
+
+                case "Rolls":
+                    return $"Rolls is dominant ({score:0}%): {a.RollRunCount} roll/staircase runs move consistently through consecutive columns.";
+
+                case "Jacks":
+                    return $"Jacks is dominant ({score:0}%): {a.JackRunCount} repeated-column jack runs, longest streak {a.MaxJackRun}x.";
+
+                case "Chordjacks":
+                    return $"Chordjacks is dominant ({score:0}%): {a.ChordjackRunCount} repeated-chord runs with heavy column overlap between consecutive chords.";
+
+                case "Long Notes":
+                    string ln = $"Long Notes is dominant ({score:0}%): {a.HoldNoteCount} hold notes cover {a.LnCoverageRatio * 100:0}% of the chart; {a.LongHoldNoteCount} last at least 500 ms and {a.HybridRatio * 100:0}% of taps occur while holding an LN.";
+                    if (a.JumpChordCount + a.HandChordCount > 0)
+                        ln += $" {a.JumpChordCount + a.HandChordCount} chord rows (jumps/hands) are also present in the pattern mix.";
+
+                    return ln;
+
+                default:
+                    return $"{dominant} is the largest pattern family in this chart ({score:0}% of the profile). Use the counts and run breakdown above to see how notes were classified.";
+            }
         }
 
         private Drawable buildMapPreviewPanel(PracticeMapEntry entry, bool compact)

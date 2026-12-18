@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Configuration;
@@ -42,6 +43,7 @@ namespace osu.Game.Practice
         Gameplay,
         Audio,
         LibraryData,
+        AICoach,
         About,
     }
 
@@ -215,6 +217,7 @@ namespace osu.Game.Practice
                 (SettingsSection.Gameplay, "Gameplay", FontAwesome.Solid.Gamepad),
                 (SettingsSection.Audio, "Audio", FontAwesome.Solid.VolumeUp),
                 (SettingsSection.LibraryData, "Library & Data", FontAwesome.Solid.Database),
+                (SettingsSection.AICoach, "AI Coach", FontAwesome.Solid.Magic),
                 (SettingsSection.About, "About", FontAwesome.Solid.InfoCircle),
             };
 
@@ -297,6 +300,9 @@ namespace osu.Game.Practice
                         buildSliderRow("Maximum display stars", "Only show maps below this star rating in the library.", config.GetBindable<double>(OsuSetting.DisplayStarsMaximum), 0, 10.1, 0.1, false),
                         createActionRow("Open Library", "Browse your local beatmap collection and collections side by side.", "Open Library", openLibrary),
                         createActionRow("Reload library data", "Re-read local beatmaps, scores and collections from storage.", "Reload", openLibrary));
+
+                case SettingsSection.AICoach:
+                    return buildAICoachSection();
 
                 case SettingsSection.About:
                     return createAboutCard();
@@ -1472,6 +1478,194 @@ namespace osu.Game.Practice
                 b.Origin = Anchor.CentreRight;
             }));
 
+            return row;
+        }
+
+        private string? aiTestStatus;
+
+        private Drawable buildAICoachSection()
+        {
+            var config = PracticeAICoach.Load(storage);
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 12),
+            };
+
+            flow.Add(PracticeText.Create("AI Coach", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold));
+            flow.Add(PracticeText.Create("Connect any OpenAI-compatible /chat/completions endpoint (Ollama, LM Studio, OpenAI, OpenRouter). Leave disabled or empty to use the offline rule-based coach. Settings are stored locally in ai-coach.ini.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            bool aiActive = config.Enabled && config.IsConfigured;
+
+            flow.Add(PracticeText.Create(aiActive
+                ? $"Active provider: {config.Model} @ {PracticeAICoach.NormalizeEndpoint(config.Endpoint)}"
+                : "Offline coach active — enable AI and set an endpoint + model to use the AI Coach.", 10.5f, aiActive ? PracticeTheme.Accent : PracticeTheme.TextMuted, FontWeight.SemiBold));
+
+            var enabled = new Bindable<bool>(config.Enabled);
+            enabled.BindValueChanged(e =>
+            {
+                config.Enabled = e.NewValue;
+                PracticeAICoach.Save(storage, config);
+            });
+            flow.Add(buildToggleRow("Enable AI Coach", "Use the configured AI provider for Coach answers and pattern explanations.", enabled));
+
+            flow.Add(createAITextRow("Endpoint URL", "OpenAI-compatible chat completions endpoint, e.g. http://localhost:11434/v1/chat/completions", config.Endpoint, value =>
+            {
+                config.Endpoint = value.Trim();
+                PracticeAICoach.Save(storage, config);
+                aiTestStatus = null;
+            }));
+
+            flow.Add(createAITextRow("Model", "Model name served by the endpoint, e.g. llama3.2 or gpt-4o-mini.", config.Model, value =>
+            {
+                config.Model = value.Trim();
+                PracticeAICoach.Save(storage, config);
+                aiTestStatus = null;
+            }));
+
+            flow.Add(createAITextRow("API key", "Optional Bearer token for cloud providers. Leave empty for local Ollama/LM Studio. Stored locally only.", config.ApiKey, value =>
+            {
+                config.ApiKey = value.Trim();
+                PracticeAICoach.Save(storage, config);
+                aiTestStatus = null;
+            }));
+
+            var presets = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Presets:", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                    new PracticeButton("Ollama (local)", () =>
+                    {
+                        config.Endpoint = "http://localhost:11434/v1/chat/completions";
+                        config.Model = "llama3.2";
+                        PracticeAICoach.Save(storage, config);
+                        aiTestStatus = null;
+                        buildContent();
+                    }, 28, 8),
+                    new PracticeButton("OpenAI", () =>
+                    {
+                        config.Endpoint = "https://api.openai.com/v1/chat/completions";
+                        config.Model = "gpt-4o-mini";
+                        PracticeAICoach.Save(storage, config);
+                        aiTestStatus = null;
+                        buildContent();
+                    }, 28, 8),
+                    new PracticeButton("LM Studio", () =>
+                    {
+                        config.Endpoint = "http://localhost:1234/v1/chat/completions";
+                        config.Model = "local-model";
+                        PracticeAICoach.Save(storage, config);
+                        aiTestStatus = null;
+                        buildContent();
+                    }, 28, 8),
+                }
+            };
+
+            flow.Add(presets);
+
+            var status = aiTestStatus ?? (aiActive ? "Ready. Test the connection or ask the Coach anything." : "AI is not active yet.");
+
+            flow.Add(createActionRow("Connection test", status, "Test", () =>
+            {
+                var testConfig = PracticeAICoach.Load(storage);
+
+                if (!testConfig.IsConfigured)
+                {
+                    aiTestStatus = "Set an endpoint URL and model first.";
+                    buildContent();
+                    return;
+                }
+
+                aiTestStatus = "Testing connection...";
+                buildContent();
+
+                _ = Task.Run(async () =>
+                {
+                    string result;
+
+                    try
+                    {
+                        await PracticeAICoach.AskAsync(testConfig, "You are a connection test. Reply with exactly: OK", "Reply OK");
+                        result = "Connection successful. AI Coach is ready.";
+                    }
+                    catch (Exception ex)
+                    {
+                        result = $"Connection failed: {ex.Message}";
+                    }
+
+                    try
+                    {
+                        Scheduler.Add(() =>
+                        {
+                            aiTestStatus = result;
+
+                            if (IsLoaded && section == SettingsSection.AICoach)
+                                buildContent();
+                        });
+                    }
+                    catch
+                    {
+                        // Settings view disposed while testing.
+                    }
+                });
+            }));
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private Drawable createAITextRow(string title, string description, string value, Action<string> onCommit)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 68,
+            };
+
+            row.Add(new FillFlowContainer
+            {
+                Anchor = Anchor.CentreLeft,
+                Origin = Anchor.CentreLeft,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.52f,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 2),
+                Children = new Drawable[]
+                {
+                    PracticeText.Create(title, 12, PracticeTheme.TextPrimary, FontWeight.SemiBold),
+                    PracticeText.Create(description, 9.5f, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            });
+
+            var box = new PracticeSearchBox(title)
+            {
+                Anchor = Anchor.CentreRight,
+                Origin = Anchor.CentreRight,
+                RelativePositionAxes = Axes.X,
+                RelativeSizeAxes = Axes.X,
+                Width = 0.44f,
+                Position = new Vector2(1f, 0),
+                Height = 38,
+            };
+
+            box.Current.Value = value;
+            box.OnCommit += (_, _) => onCommit(box.Current.Value ?? string.Empty);
+            row.Add(box);
             return row;
         }
 

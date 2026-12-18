@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using osu.Framework.Allocation;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Platform;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
@@ -23,7 +27,11 @@ namespace osu.Game.Practice
         private readonly Action openLibrary;
         private readonly Action openProfile;
 
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
         private FillFlowContainer contentHost = null!;
+        private FillFlowContainer? answerFlow;
         private string lastAnswer = string.Empty;
 
         public PracticeCoachView(PracticeDataStore store, Action<string?> openLibraryFiltered, Action openGuide, Action openLibrary, Action openProfile)
@@ -53,7 +61,7 @@ namespace osu.Game.Practice
                         t.Anchor = Anchor.TopLeft;
                         t.Origin = Anchor.TopLeft;
                     }),
-                    PracticeText.Create("Local, rule-based practice recommendations — no account or internet required", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                    PracticeText.Create("Local, rule-based practice recommendations with optional AI provider (OpenAI-compatible endpoint)", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.BottomLeft;
                         t.Origin = Anchor.BottomLeft;
@@ -364,6 +372,9 @@ namespace osu.Game.Practice
                 Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
             };
 
+            var config = PracticeAICoach.Load(storage);
+            bool aiReady = config.Enabled && config.IsConfigured;
+
             var flow = new FillFlowContainer
             {
                 RelativeSizeAxes = Axes.X,
@@ -373,7 +384,10 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     PracticeText.Create("Ask the Coach", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                    PracticeText.Create("Try topics like \"streams\", \"jumpstreams\", \"chordjacks\", \"technical\", \"bracket\" or \"long notes\".", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                    PracticeText.Create("Ask about patterns, your recent maps or \"explain my last map\". The coach uses your local profile data only.", 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                    PracticeText.Create(aiReady
+                        ? $"AI Coach ready · {config.Model} · {PracticeAICoach.NormalizeEndpoint(config.Endpoint)}"
+                        : "Local rule-based coach · Configure an AI provider in Settings → AI Coach", 10, aiReady ? PracticeTheme.Accent : PracticeTheme.TextMuted, FontWeight.Regular),
                 }
             };
 
@@ -384,18 +398,97 @@ namespace osu.Game.Practice
                 Height = 40,
             };
 
-            var answerLabel = PracticeText.Create(string.IsNullOrEmpty(lastAnswer) ? "Ask a question to get a local tip." : lastAnswer, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            answerFlow = new FillFlowContainer
             {
-                t.RelativeSizeAxes = Axes.X;
-                t.Width = 0.92f;
-                t.Margin = new MarginPadding { Top = 6 };
-            });
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+                Margin = new MarginPadding { Top = 4 },
+            };
+
+            void setAnswer(string text)
+            {
+                lastAnswer = text;
+
+                if (answerFlow == null)
+                    return;
+
+                answerFlow.Clear();
+
+                var textFlow = new OsuTextFlowContainer(t =>
+                {
+                    t.Colour = PracticeTheme.TextSecondary;
+                    t.Font = OsuFont.GetFont(size: 11, weight: FontWeight.Regular);
+                })
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                };
+
+                textFlow.AddText(text);
+                answerFlow.Add(textFlow);
+            }
+
+            if (!string.IsNullOrEmpty(lastAnswer))
+                setAnswer(lastAnswer);
+            else
+                setAnswer(aiReady ? "Ask a question and the AI Coach will answer using your local profile and pattern data." : "Ask a question to get a local tip.");
 
             void ask()
             {
                 string q = (askBox.Current.Value ?? string.Empty).Trim();
-                lastAnswer = localCoachAnswer(q);
-                answerLabel.Text = lastAnswer;
+
+                if (string.IsNullOrEmpty(q))
+                {
+                    setAnswer(localCoachAnswer(q));
+                    return;
+                }
+
+                var activeConfig = PracticeAICoach.Load(storage);
+
+                if (!activeConfig.Enabled || !activeConfig.IsConfigured)
+                {
+                    setAnswer(localCoachAnswer(q));
+                    return;
+                }
+
+                setAnswer("AI Coach is thinking...");
+
+                string systemPrompt = "You are the AI Coach inside mania.practice, an offline osu!mania/VSRG practice client. "
+                                      + "Answer in at most 120 words, be concrete and practical, and only use the supplied player/map statistics. "
+                                      + "Explain pattern breakdowns clearly: a run is one continuous occurrence of a pattern in consecutive rows; "
+                                      + "jumpstreams = stream + jumps, handstreams = stream + hands, isolated jumps/hands are separate chord patterns, "
+                                      + "long notes are hold notes and rice are tap notes.";
+
+                string userPrompt = $"Player question: {q}\n\nLocal player context:\n{buildCoachContext()}\n\nMost recent analysed map:\n{buildLatestMapContext()}";
+
+                _ = Task.Run(async () =>
+                {
+                    string answer;
+
+                    try
+                    {
+                        answer = await PracticeAICoach.AskAsync(activeConfig, systemPrompt, userPrompt);
+                    }
+                    catch (Exception ex)
+                    {
+                        answer = localCoachAnswer(q) + $"\n\n(AI provider unavailable: {ex.Message})";
+                    }
+
+                    try
+                    {
+                        Scheduler.Add(() =>
+                        {
+                            if (IsLoaded)
+                                setAnswer(answer);
+                        });
+                    }
+                    catch
+                    {
+                        // View was disposed while waiting for the AI response.
+                    }
+                });
             }
 
             askBox.OnCommit += (_, _) => ask();
@@ -424,9 +517,63 @@ namespace osu.Game.Practice
             };
 
             flow.Add(inputRow);
-            flow.Add(answerLabel);
+            flow.Add(answerFlow);
             panel.Add(flow);
             return panel;
+        }
+
+        private string buildCoachContext()
+        {
+            var scores = store.AllScores;
+            var played = store.Entries.Where(e => e.PlayCount > 0).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).Take(6).ToList();
+            var sb = new StringBuilder();
+
+            double avgAcc = scores.Count > 0 ? scores.Average(s => s.Accuracy) * 100 : 0;
+            sb.AppendLine($"Recorded plays: {scores.Count}; average accuracy: {PracticeTheme.Num(avgAcc, "0.00")}%.");
+
+            if (played.Count == 0)
+                sb.AppendLine("No played maps yet.");
+            else
+            {
+                sb.AppendLine("Recent/practised maps:");
+
+                foreach (var entry in played)
+                {
+                    var analysis = entry.Analysis;
+                    sb.Append($"- {entry.Title} [{entry.DifficultyName}] {entry.KeyCount}K {entry.Bpm:0} BPM, best acc {entry.BestAccuracy * 100:0.00}%");
+
+                    if (analysis != null)
+                    {
+                        string topPatterns = string.Join(", ", analysis.PatternScores.OrderByDescending(p => p.Value).Take(4).Select(p => $"{p.Key} {p.Value:0}%"));
+                        sb.Append($". Dominant: {analysis.DominantSkillset}; profile: {topPatterns}. Counts: rice {analysis.TapNoteCount}, jumps {analysis.JumpChordCount}, hands {analysis.HandChordCount}, holds {analysis.HoldNoteCount}, long notes {analysis.LongHoldNoteCount}, streams {analysis.StreamFamilyRunCount} runs. Tags: {string.Join(", ", analysis.PatternTags)}");
+                    }
+
+                    sb.AppendLine(".");
+                }
+            }
+
+            return sb.ToString();
+        }
+
+        private string buildLatestMapContext()
+        {
+            var entry = store.Entries.Where(e => e.PlayCount > 0 && e.Analysis != null).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).FirstOrDefault()
+                        ?? store.Entries.FirstOrDefault(e => e.Analysis != null);
+
+            if (entry?.Analysis == null)
+                return "No analysed map available yet.";
+
+            var a = entry.Analysis;
+            var sb = new StringBuilder();
+            sb.AppendLine($"{entry.Title} [{entry.DifficultyName}] by {entry.Creator}, {entry.KeyCount}K, {entry.Bpm:0} BPM, {a.DominantSkillset} dominant.");
+
+            sb.AppendLine("Pattern profile: " + string.Join(", ", a.PatternScores.OrderByDescending(p => p.Value).Select(p => $"{p.Key} {p.Value:0}%")));
+            sb.AppendLine($"Counts: rice {a.TapNoteCount}; jumps {a.JumpChordCount}; hands {a.HandChordCount}; quads {a.QuadChordCount}; holds {a.HoldNoteCount}; long notes >=500ms {a.LongHoldNoteCount}; hold rows {a.HoldRowCount}.");
+            sb.AppendLine($"Runs: pure streams {a.PureStreamRunCount}; jumpstreams {a.JumpstreamRunCount}; handstreams {a.HandstreamRunCount}; isolated jump patterns {a.JumpPatternRunCount}; isolated hand patterns {a.HandPatternRunCount}; chordjacks {a.ChordjackRunCount}; trills {a.TrillRunCount}; rolls {a.RollRunCount}; jacks {a.JackRunCount}; technical {a.TechnicalRunCount}.");
+            sb.AppendLine($"Metrics: avg NPS {a.AverageNps:0.0}; peak {a.PeakNps:0.0}; sustained {a.SustainedNps:0.0}; chord ratio {a.ChordRatio * 100:0}%; LN coverage {a.LnCoverageRatio * 100:0}%; technical share {a.TechnicalRatio * 100:0}%; snap complexity {a.SnapComplexity * 100:0}%; irregular snap intervals {a.IrregularSnapRatio * 100:0}%; hybrid LN {a.HybridRatio * 100:0}%; max jack {a.MaxJackRun}.");
+            sb.AppendLine($"Tags: {string.Join(", ", a.PatternTags)}.");
+
+            return sb.ToString();
         }
 
         private static string localCoachAnswer(string question)

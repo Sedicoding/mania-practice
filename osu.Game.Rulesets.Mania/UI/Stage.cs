@@ -122,10 +122,12 @@ namespace osu.Game.Rulesets.Mania.UI
                         {
                             RelativeSizeAxes = Axes.Y,
                         },
-                        new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.StageForeground))
-                        {
-                            RelativeSizeAxes = Axes.Both
-                        },
+                        PracticeSkinState.UsesPracticeVisuals
+                            ? new Container { RelativeSizeAxes = Axes.Both }
+                            : new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.StageForeground))
+                            {
+                                RelativeSizeAxes = Axes.Both
+                            },
                         new HitPositionPaddedContainer
                         {
                             RelativeSizeAxes = Axes.Both,

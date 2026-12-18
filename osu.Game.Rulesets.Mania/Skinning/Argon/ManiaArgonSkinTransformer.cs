@@ -7,6 +7,7 @@ using osu.Framework.Bindables;
 using osu.Framework.Graphics;
 using osu.Framework.Testing;
 using osu.Game.Beatmaps;
+using osu.Game.Practice;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Screens.Play.HUD;
@@ -92,6 +93,9 @@ namespace osu.Game.Rulesets.Mania.Skinning.Argon
                     return null;
 
                 case SkinComponentLookup<HitResult> resultComponent:
+                    if (PracticeSkinState.UsesPracticeVisuals)
+                        return null;
+
                     // This should eventually be moved to a skin setting, when supported.
                     if (Skin is ArgonProSkin && resultComponent.Component >= HitResult.Great)
                         return Drawable.Empty();
@@ -99,6 +103,9 @@ namespace osu.Game.Rulesets.Mania.Skinning.Argon
                     return new ArgonJudgementPiece(resultComponent.Component);
 
                 case ManiaSkinComponentLookup maniaComponent:
+                    if (PracticeSkinState.UsesPracticeVisuals)
+                        return null;
+
                     // TODO: Once everything is finalised, consider throwing UnsupportedSkinComponentException on missing entries.
                     switch (maniaComponent.Component)
                     {

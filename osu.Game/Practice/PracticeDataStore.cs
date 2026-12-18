@@ -93,7 +93,7 @@ namespace osu.Game.Practice
 
     internal sealed class MapAnalysis
     {
-        public const int CurrentVersion = 4;
+        public const int CurrentVersion = 6;
 
         public int Version { get; init; } = CurrentVersion;
         public int TotalNotes { get; init; }
@@ -147,6 +147,19 @@ namespace osu.Game.Practice
         public int TechnicalRunCount { get; init; }
         public int StreamFamilyRunCount { get; init; }
         public int StreamFamilyNoteCount { get; init; }
+        public int JumpPatternRunCount { get; init; }
+        public int HandPatternRunCount { get; init; }
+        public double JumpPatternRatio { get; init; }
+        public double HandPatternRatio { get; init; }
+        public double JumpstreamRatio { get; init; }
+        public double HandstreamRatio { get; init; }
+        public double TechnicalRatio { get; init; }
+        public double DumpstreamRatio { get; init; }
+        public double SnapComplexity { get; init; }
+        public double RowConsistency { get; init; }
+        public double HybridRatio { get; init; }
+        public double IrregularSnapRatio { get; init; }
+        public MinaCalcResult? MinaCalc { get; init; }
 
         public string DominantPattern => DominantSkillset;
 
@@ -475,6 +488,8 @@ namespace osu.Game.Practice
                 if (objects.Count == 0)
                     return null;
 
+                MinaCalcResult? minaResult = MinaCalcInterop.TryCalculate(objects, entry.KeyCount, out MinaCalcResult? calculatedMina) ? calculatedMina : null;
+
                 double start = objects.Min(h => h.StartTime);
                 double end = objects.Max(h => h is IHasDuration d ? Math.Max(d.EndTime, h.StartTime) : h.StartTime);
                 double duration = Math.Max(1000, end - start);
@@ -576,6 +591,19 @@ namespace osu.Game.Practice
                     TechnicalRunCount = profile?.TechnicalRunCount ?? 0,
                     StreamFamilyRunCount = profile?.StreamFamilyRunCount ?? 0,
                     StreamFamilyNoteCount = profile?.StreamFamilyNoteCount ?? 0,
+                    JumpPatternRunCount = profile?.JumpPatternRunCount ?? 0,
+                    HandPatternRunCount = profile?.HandPatternRunCount ?? 0,
+                    JumpPatternRatio = profile?.JumpPatternRatio ?? 0,
+                    HandPatternRatio = profile?.HandPatternRatio ?? 0,
+                    JumpstreamRatio = profile?.JumpstreamRatio ?? 0,
+                    HandstreamRatio = profile?.HandstreamRatio ?? 0,
+                    TechnicalRatio = profile?.TechnicalRatio ?? 0,
+                    DumpstreamRatio = profile?.DumpstreamRatio ?? 0,
+                    SnapComplexity = profile?.SnapComplexity ?? 0,
+                    RowConsistency = profile?.RowConsistency ?? 0,
+                    HybridRatio = profile?.HybridRatio ?? 0,
+                    IrregularSnapRatio = profile?.IrregularSnapRatio ?? 0,
+                    MinaCalc = minaResult,
                 };
             }
             catch (Exception ex)

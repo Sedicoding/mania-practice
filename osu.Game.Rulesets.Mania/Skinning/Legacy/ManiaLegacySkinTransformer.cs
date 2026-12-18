@@ -12,6 +12,7 @@ using osu.Framework.Graphics;
 using osu.Framework.Testing;
 using osu.Game.Audio;
 using osu.Game.Beatmaps;
+using osu.Game.Practice;
 using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Objects.Legacy;
 using osu.Game.Rulesets.Scoring;
@@ -145,9 +146,16 @@ namespace osu.Game.Rulesets.Mania.Skinning.Legacy
                     return null;
 
                 case SkinComponentLookup<HitResult> resultComponent:
+                    if (PracticeSkinState.UsesPracticeVisuals)
+                        return null;
+
                     return getResult(resultComponent.Component);
 
                 case ManiaSkinComponentLookup maniaComponent:
+                    // Built-in practice skins own every mania playfield component; never leak custom skin parts.
+                    if (PracticeSkinState.UsesPracticeVisuals)
+                        return null;
+
                     if (!isLegacySkin.Value || !hasKeyTexture.Value)
                         return null;
 
