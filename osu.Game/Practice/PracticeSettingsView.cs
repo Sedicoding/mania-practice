@@ -1650,7 +1650,7 @@ namespace osu.Game.Practice
                 Anchor = Anchor.CentreLeft,
                 Origin = Anchor.CentreLeft,
                 RelativeSizeAxes = Axes.X,
-                Width = 0.52f,
+                Width = 0.44f,
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Vertical,
                 Spacing = new Vector2(0, 2),
@@ -1665,10 +1665,8 @@ namespace osu.Game.Practice
             {
                 Anchor = Anchor.CentreRight,
                 Origin = Anchor.CentreRight,
-                RelativePositionAxes = Axes.X,
                 RelativeSizeAxes = Axes.X,
-                Width = 0.44f,
-                Position = new Vector2(1f, 0),
+                Width = 0.53f,
                 Height = 38,
             };
 
