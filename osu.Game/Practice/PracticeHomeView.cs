@@ -11,7 +11,7 @@ namespace osu.Game.Practice
 {
     internal partial class PracticeHomeView : CompositeDrawable
     {
-        public PracticeHomeView(Action onPlay, Action onStatistics, Action onGuide, Action onCoach, Action onSettings, Action onExit)
+        public PracticeHomeView(Action onPlay, Action onStatistics, Action onCoach, Action onSettings, Action onExit)
         {
             RelativeSizeAxes = Axes.Both;
 
@@ -75,12 +75,12 @@ namespace osu.Game.Practice
                         m.Origin = Anchor.TopCentre;
                         m.Margin = new MarginPadding { Bottom = 10 };
                     }),
-                    PracticeText.Create("mania.practice", 44, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                    PracticeText.Create("Renma", 44, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
                     {
                         t.Anchor = Anchor.TopCentre;
                         t.Origin = Anchor.TopCentre;
                     }),
-                    PracticeText.Create("A technical VSRG practice client", 14, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+                    PracticeText.Create("AI-led practice platform for osu!mania", 14, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
                     {
                         t.Anchor = Anchor.TopCentre;
                         t.Origin = Anchor.TopCentre;
@@ -96,12 +96,11 @@ namespace osu.Game.Practice
                         Spacing = new Vector2(0, 10),
                         Children = new Drawable[]
                         {
-                            new PracticeHomeButton("PLAY", "Open the beatmap library and start a session", FontAwesome.Solid.Play, onPlay, primary: true),
+                            new PracticeHomeButton("AI COACH", "Recommended maps, session plans and performance debriefs", FontAwesome.Solid.Magic, onCoach, primary: true),
+                            new PracticeHomeButton("PLAY", "Open the beatmap library and start a session", FontAwesome.Solid.Play, onPlay),
                             new PracticeHomeButton("STATISTICS", "Track accuracy, consistency, and progress", FontAwesome.Solid.ChartBar, onStatistics),
-                            new PracticeHomeButton("GUIDE TO VSRGs", "Learn patterns, timing, and practice methods", FontAwesome.Solid.BookOpen, onGuide),
-                            new PracticeHomeButton("AI COACH", "Get personalized practice recommendations", FontAwesome.Solid.Magic, onCoach),
-                            new PracticeHomeButton("SETTINGS", "Configure the practice client", FontAwesome.Solid.Cog, onSettings),
-                            new PracticeHomeButton("EXIT", "Close mania.practice", FontAwesome.Solid.SignOutAlt, onExit),
+                            new PracticeHomeButton("SETTINGS", "Configure Renma, AI Coach and gameplay", FontAwesome.Solid.Cog, onSettings),
+                            new PracticeHomeButton("EXIT", "Close Renma", FontAwesome.Solid.SignOutAlt, onExit),
                         }
                     }
                 }
@@ -117,7 +116,7 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 4),
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("H Home   L Library   P Profile   G Guide   C Coach   O Settings", 10, PracticeTheme.TextSecondary, FontWeight.Medium).With(t =>
+                    PracticeText.Create("H Home   L Library   P Profile   C Coach   O Settings", 10, PracticeTheme.TextSecondary, FontWeight.Medium).With(t =>
                     {
                         t.Anchor = Anchor.TopCentre;
                         t.Origin = Anchor.TopCentre;

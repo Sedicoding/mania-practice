@@ -13,9 +13,10 @@ namespace Mania.Practice.Desktop
         public static void Main(string[] args)
         {
             string[] imports = args.Where(arg => !arg.StartsWith('-')).Select(Path.GetFullPath).ToArray();
+            // Keep the host/storage key as "mania.practice" so existing local profiles, scores and collections survive the Renma rename.
             using var host = Host.GetSuitableDesktopHost("mania.practice", new HostOptions
             {
-                FriendlyGameName = "mania.practice",
+                FriendlyGameName = "Renma",
                 PortableInstallation = args.Contains("--portable"),
             });
             using var game = new PracticeGame(imports);

@@ -93,7 +93,7 @@ namespace osu.Game.Practice
 
     internal sealed class MapAnalysis
     {
-        public const int CurrentVersion = 6;
+        public const int CurrentVersion = 7;
 
         public int Version { get; init; } = CurrentVersion;
         public int TotalNotes { get; init; }
@@ -160,6 +160,7 @@ namespace osu.Game.Practice
         public double HybridRatio { get; init; }
         public double IrregularSnapRatio { get; init; }
         public MinaCalcResult? MinaCalc { get; init; }
+        public IReadOnlyDictionary<float, MinaCalcResult> MinaRateCurve { get; init; } = new Dictionary<float, MinaCalcResult>();
 
         public string DominantPattern => DominantSkillset;
 
@@ -488,7 +489,8 @@ namespace osu.Game.Practice
                 if (objects.Count == 0)
                     return null;
 
-                MinaCalcResult? minaResult = MinaCalcInterop.TryCalculate(objects, entry.KeyCount, out MinaCalcResult? calculatedMina) ? calculatedMina : null;
+                MinaCalcInterop.TryCalculateRates(objects, entry.KeyCount, MinaCalcInterop.DefaultRateCurve, out var minaCurve);
+                MinaCalcResult? minaResult = minaCurve.TryGetValue(1f, out var calculatedMina) ? calculatedMina : null;
 
                 double start = objects.Min(h => h.StartTime);
                 double end = objects.Max(h => h is IHasDuration d ? Math.Max(d.EndTime, h.StartTime) : h.StartTime);
@@ -604,12 +606,184 @@ namespace osu.Game.Practice
                     HybridRatio = profile?.HybridRatio ?? 0,
                     IrregularSnapRatio = profile?.IrregularSnapRatio ?? 0,
                     MinaCalc = minaResult,
+                    MinaRateCurve = minaCurve,
                 };
             }
             catch (Exception ex)
             {
                 Logger.Log($"Failed to analyse beatmap {entry.Title}: {ex.Message}");
                 return null;
+            }
+        }
+
+        public PracticeCollectionInfo? GetCollection(string name)
+        {
+            return Collections.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Creates (or replaces the contents of) a collection such as a Renma AI practice folder.
+        /// Existing user-created collections with the same name are updated only when explicitly requested by the caller.
+        /// </summary>
+        public bool UpsertCollection(string name, IEnumerable<PracticeMapEntry> entries)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+
+            string trimmed = name.Trim();
+            var hashes = entries.Select(entryHash).Where(h => !string.IsNullOrEmpty(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            try
+            {
+                realm.Write(r =>
+                {
+                    var collection = r.All<BeatmapCollection>()
+                                      .AsEnumerable()
+                                      .FirstOrDefault(c => c.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+
+                    if (collection == null)
+                    {
+                        collection = new BeatmapCollection(trimmed);
+                        r.Add(collection);
+                    }
+
+                    collection.BeatmapMD5Hashes.Clear();
+
+                    foreach (string hash in hashes)
+                        collection.BeatmapMD5Hashes.Add(hash);
+
+                    collection.LastModified = DateTimeOffset.UtcNow;
+                });
+
+                loadCollections();
+                Changed?.Invoke();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Failed to upsert beatmap collection.");
+                return false;
+            }
+        }
+
+        public bool AddToCollection(string name, IEnumerable<PracticeMapEntry> entries)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+
+            string trimmed = name.Trim();
+            var hashes = entries.Select(entryHash).Where(h => !string.IsNullOrEmpty(h)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            try
+            {
+                realm.Write(r =>
+                {
+                    var collection = r.All<BeatmapCollection>()
+                                      .AsEnumerable()
+                                      .FirstOrDefault(c => c.Name.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+
+                    if (collection == null)
+                    {
+                        collection = new BeatmapCollection(trimmed);
+                        r.Add(collection);
+                    }
+
+                    foreach (string hash in hashes)
+                    {
+                        if (!collection.BeatmapMD5Hashes.Contains(hash))
+                            collection.BeatmapMD5Hashes.Add(hash);
+                    }
+
+                    collection.LastModified = DateTimeOffset.UtcNow;
+                });
+
+                loadCollections();
+                Changed?.Invoke();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Failed to add maps to collection.");
+                return false;
+            }
+        }
+
+        public bool RemoveFromCollection(string name, IEnumerable<PracticeMapEntry> entries)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+
+            var hashes = entries.Select(entryHash).Where(h => !string.IsNullOrEmpty(h)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                bool changed = false;
+
+                realm.Write(r =>
+                {
+                    var collection = r.All<BeatmapCollection>()
+                                      .AsEnumerable()
+                                      .FirstOrDefault(c => c.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                    if (collection == null)
+                        return;
+
+                    foreach (string hash in hashes)
+                        changed |= collection.BeatmapMD5Hashes.Remove(hash);
+
+                    if (changed)
+                        collection.LastModified = DateTimeOffset.UtcNow;
+                });
+
+                if (changed)
+                {
+                    loadCollections();
+                    Changed?.Invoke();
+                }
+
+                return changed;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Failed to remove maps from collection.");
+                return false;
+            }
+        }
+
+        public bool DeleteCollection(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return false;
+
+            try
+            {
+                bool deleted = false;
+
+                realm.Write(r =>
+                {
+                    var collection = r.All<BeatmapCollection>()
+                                      .AsEnumerable()
+                                      .FirstOrDefault(c => c.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                    if (collection == null)
+                        return;
+
+                    r.Remove(collection);
+                    deleted = true;
+                });
+
+                if (deleted)
+                {
+                    loadCollections();
+                    Changed?.Invoke();
+                }
+
+                return deleted;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Failed to delete collection.");
+                return false;
             }
         }
 

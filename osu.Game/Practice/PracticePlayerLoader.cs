@@ -127,7 +127,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     new PracticeMark(3.5f, 18, Color4.White),
-                    PracticeText.Create("mania.practice", 16, Color4.White, FontWeight.Bold),
+                    PracticeText.Create("Renma", 16, Color4.White, FontWeight.Bold),
                 }
             });
 

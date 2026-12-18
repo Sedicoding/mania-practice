@@ -482,7 +482,7 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, -1),
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("mania.practice", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
+                    PracticeText.Create("Renma", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
                 }
             };
 

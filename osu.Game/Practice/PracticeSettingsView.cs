@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
@@ -52,6 +54,9 @@ namespace osu.Game.Practice
         private readonly OsuConfigManager config;
         private readonly Action openLibrary;
         private readonly Action onThemeChanged;
+        private readonly PracticeDataStore? store;
+        private string? aiSettingsAnswer;
+        private bool aiSettingsPending;
 
         [Resolved]
         private Storage storage { get; set; } = null!;
@@ -86,11 +91,12 @@ namespace osu.Game.Practice
         private IRulesetConfigManager? maniaConfig;
         private int selectedKeyMode = 4;
 
-        public PracticeSettingsView(OsuConfigManager config, Action openLibrary, Action onThemeChanged, SettingsSection initialSection = SettingsSection.Appearance)
+        public PracticeSettingsView(OsuConfigManager config, Action openLibrary, Action onThemeChanged, PracticeDataStore? store = null, SettingsSection initialSection = SettingsSection.Appearance)
         {
             this.config = config;
             this.openLibrary = openLibrary;
             this.onThemeChanged = onThemeChanged;
+            this.store = store;
             section = initialSection;
 
             RelativeSizeAxes = Axes.Both;
@@ -240,6 +246,231 @@ namespace osu.Game.Practice
             contentHost.Clear();
 
             contentHost.Add(createSectionContent());
+
+            if (section != SettingsSection.AICoach && section != SettingsSection.About)
+                contentHost.Add(buildAISettingsAdvisorCard());
+        }
+
+        private Drawable buildAISettingsAdvisorCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            var config = PracticeAICoach.Load(storage);
+            bool aiReady = config.Enabled && config.IsConfigured;
+
+            flow.Add(PracticeText.Create("Renma AI Settings Advisor", 15, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create(aiReady
+                ? "Ask Renma to review your current settings against your profile and timing data. It can suggest or apply safe setting changes with confirmation tags."
+                : "AI provider offline. Renma can still give local advice from your profile and timing data. Configure OpenRouter or a local model in Settings → AI Coach.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            var actions = new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Children = new Drawable[]
+                {
+                    new PracticeButton(aiSettingsPending ? "Renma is thinking..." : "Review my settings with AI", () => reviewSettingsWithAI(), 30, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
+                    new PracticeButton("Open AI Coach settings", () =>
+                    {
+                        section = SettingsSection.AICoach;
+                        rebuildNav();
+                        buildContent();
+                    }, 30, 8, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                }
+            };
+
+            flow.Add(actions);
+
+            if (aiSettingsPending)
+                flow.Add(PracticeText.Create("Renma AI is reviewing your settings and recent attempt data...", 10.5f, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            if (!string.IsNullOrWhiteSpace(aiSettingsAnswer))
+            {
+                var answer = new OsuTextFlowContainer(t =>
+                {
+                    t.Colour = PracticeTheme.TextSecondary;
+                    t.Font = OsuFont.GetFont(size: 10.5f, weight: FontWeight.Regular);
+                })
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                };
+
+                answer.AddText(aiSettingsAnswer!);
+                flow.Add(answer);
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private void reviewSettingsWithAI()
+        {
+            if (aiSettingsPending)
+                return;
+
+            var aiConfig = PracticeAICoach.Load(storage);
+            var profile = store != null ? RenmaPlayerProfile.Build(store) : null;
+            PracticeMapEntry? latestEntry = null;
+            var latest = store != null ? RenmaAttemptAnalyzer.AnalyzeLatest(store, out latestEntry) : null;
+            string settingsSummary = $"DimLevel={config.GetBindable<double>(OsuSetting.DimLevel).Value:0.00}; BlurLevel={config.GetBindable<double>(OsuSetting.BlurLevel).Value:0.00}; HitLighting={config.GetBindable<bool>(OsuSetting.HitLighting).Value}; AudioOffset={config.GetBindable<double>(OsuSetting.AudioOffset).Value:0.0}; HitsoundVolume={config.GetBindable<double>(OsuSetting.HitsoundVolume).Value:0.00}; BeatmapSkins={config.GetBindable<bool>(OsuSetting.BeatmapSkins).Value}; BeatmapHitsounds={config.GetBindable<bool>(OsuSetting.BeatmapHitsounds).Value}; KeyOverlay={config.GetBindable<bool>(OsuSetting.KeyOverlay).Value}; MenuMusic={config.GetBindable<bool>(OsuSetting.MenuMusic).Value}.";
+
+            if (!aiConfig.Enabled || !aiConfig.IsConfigured)
+            {
+                string local = $"Local Renma advice ({profile?.Describe() ?? "no profile data"}).";
+
+                if (latest != null)
+                {
+                    if (Math.Abs(latest.MeanOffset) >= 8)
+                        local += $" Your average hit timing is {latest.MeanOffset:+0.0;-0.0;0.0} ms — consider adjusting AudioOffset (currently {config.GetBindable<double>(OsuSetting.AudioOffset).Value:0.0} ms).";
+                    else
+                        local += $" Your average timing bias is {latest.MeanOffset:+0.0;-0.0;0.0} ms and audio offset {config.GetBindable<double>(OsuSetting.AudioOffset).Value:0.0} ms looks reasonable.";
+                }
+
+                aiSettingsAnswer = local;
+                refreshSettingsView();
+                return;
+            }
+
+            aiSettingsPending = true;
+            aiSettingsAnswer = null;
+            refreshSettingsView();
+
+            string systemPrompt = "You are Renma AI Settings Advisor inside Renma, an AI-led osu!mania practice platform. Review the supplied settings and player data. Give concise practical advice (max 90 words). "
+                                  + "Only if a change is clearly supported, append one action tag: <action>{\"type\":\"set_setting\",\"setting\":\"AudioOffset\",\"value\":-5}</action>. "
+                                  + "Allowed settings: AudioOffset (number, ms), HitLighting (bool), BeatmapSkins (bool), BeatmapHitsounds (bool), KeyOverlay (bool), MenuMusic (bool), HitsoundVolume (number 0-1), DimLevel (number 0-1), BlurLevel (number 0-1). Never suggest unsafe or unrelated edits.";
+
+            string userPrompt = $"Current settings: {settingsSummary}\n"
+                                + (profile != null ? $"Player: {profile.Describe()}\nMost played: {string.Join(", ", profile.MostPlayedTypes)}\n" : string.Empty)
+                                + (latest != null && latestEntry != null ? $"Latest attempt: {latest.Summary} Suggested: {latest.SuggestedAction}\n" : string.Empty)
+                                + "What settings should I change and why?";
+
+            _ = Task.Run(async () =>
+            {
+                string answer;
+
+                try
+                {
+                    answer = await PracticeAICoach.AskAsync(aiConfig, systemPrompt, userPrompt);
+                }
+                catch (Exception ex)
+                {
+                    answer = $"AI provider unavailable: {ex.Message}";
+                }
+
+                answer = applySettingsActionTags(answer);
+
+                try
+                {
+                    Scheduler.Add(() =>
+                    {
+                        aiSettingsPending = false;
+                        aiSettingsAnswer = answer;
+                        refreshSettingsView();
+                    });
+                }
+                catch
+                {
+                    // disposed
+                }
+            });
+        }
+
+        private void refreshSettingsView()
+        {
+            buildContent();
+        }
+
+        private string applySettingsActionTags(string answer)
+        {
+            if (string.IsNullOrWhiteSpace(answer))
+                return answer;
+
+            var applied = new List<string>();
+            var matches = Regex.Matches(answer, "<action>(.*?)</action>", RegexOptions.Singleline);
+
+            foreach (Match match in matches)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(match.Groups[1].Value.Trim());
+                    var root = doc.RootElement;
+
+                    if (!root.TryGetProperty("type", out var type) || type.GetString() != "set_setting")
+                        continue;
+
+                    if (!root.TryGetProperty("setting", out var settingEl) || !root.TryGetProperty("value", out var valueEl))
+                        continue;
+
+                    string? settingName = settingEl.GetString();
+
+                    if (string.IsNullOrEmpty(settingName) || !Enum.TryParse<OsuSetting>(settingName, true, out var setting))
+                        continue;
+
+                    bool changed = false;
+
+                    switch (setting)
+                    {
+                        case OsuSetting.AudioOffset:
+                            if (valueEl.TryGetDouble(out double offset))
+                            {
+                                config.GetBindable<double>(setting).Value = Math.Clamp(offset, -500, 500);
+                                changed = true;
+                            }
+                            break;
+
+                        case OsuSetting.HitLighting:
+                        case OsuSetting.BeatmapSkins:
+                        case OsuSetting.BeatmapHitsounds:
+                        case OsuSetting.KeyOverlay:
+                        case OsuSetting.MenuMusic:
+                            if (valueEl.ValueKind == JsonValueKind.True || valueEl.ValueKind == JsonValueKind.False)
+                            {
+                                config.GetBindable<bool>(setting).Value = valueEl.GetBoolean();
+                                changed = true;
+                            }
+                            break;
+
+                        case OsuSetting.HitsoundVolume:
+                        case OsuSetting.DimLevel:
+                        case OsuSetting.BlurLevel:
+                            if (valueEl.TryGetDouble(out double unit))
+                            {
+                                config.GetBindable<double>(setting).Value = Math.Clamp(unit, 0, 1);
+                                changed = true;
+                            }
+                            break;
+                    }
+
+                    if (changed)
+                        applied.Add($"{setting} = {valueEl}");
+                }
+                catch
+                {
+                    // ignore malformed action
+                }
+            }
+
+            string cleaned = Regex.Replace(answer, "<action>.*?</action>", string.Empty, RegexOptions.Singleline).Trim();
+
+            if (applied.Count > 0)
+                cleaned += $"\n\nApplied by Renma: {string.Join(", ", applied)}.";
+
+            return cleaned;
         }
 
         private Drawable createSectionContent()
@@ -1709,12 +1940,12 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     new PracticeMark(4, 22),
-                    PracticeText.Create("mania.practice", 18, PracticeTheme.TextPrimary, FontWeight.Bold),
+                    PracticeText.Create("Renma", 18, PracticeTheme.TextPrimary, FontWeight.Bold),
                 }
             });
 
             flow.Add(PracticeText.Create($"Version {PracticeTheme.VERSION}  ·  Offline client  ·  Built on osu!lazer", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
-            flow.Add(PracticeText.Create("An offline osu!mania practice client focused on pattern awareness, local progress tracking and clean monochrome menus.", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+            flow.Add(PracticeText.Create("Renma is an AI-led practice platform for osu!mania: MinaCalc difficulty, local attempt analysis, smart recommendations and AI-guided practice collections.", 11, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
             {
                 t.RelativeSizeAxes = Axes.X;
                 t.Width = 0.86f;
@@ -1724,7 +1955,7 @@ namespace osu.Game.Practice
             flow.Add(new PracticeInfoRow("Profile", "Local only"));
             flow.Add(new PracticeInfoRow("Network", "Offline"));
 
-            flow.Add(new PracticeInfoRow("Settings", "Native mania.practice UI"));
+            flow.Add(new PracticeInfoRow("Settings", "Native Renma UI"));
 
             panel.Add(flow);
             return panel;

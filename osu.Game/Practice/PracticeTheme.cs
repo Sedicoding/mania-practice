@@ -10,7 +10,7 @@ namespace osu.Game.Practice
 {
     internal static class PracticeTheme
     {
-        public const string VERSION = "0.1.0";
+        public const string VERSION = "0.2.0";
 
         private const string theme_file_name = "practice-theme.ini";
 

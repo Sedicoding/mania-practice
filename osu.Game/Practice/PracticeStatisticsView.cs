@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
+using osu.Framework.Allocation;
+using osu.Framework.Platform;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
@@ -30,7 +33,6 @@ namespace osu.Game.Practice
     {
         private readonly PracticeDataStore store;
         private readonly Action<string?> openLibrary;
-        private readonly Action openGuide;
         private readonly Action openCoach;
 
         private Container headerHost = null!;
@@ -41,12 +43,19 @@ namespace osu.Game.Practice
         private readonly string[] periods = { "All Time", "Last 30 Days", "Last 7 Days" };
 
         private int analysisRequestedCount = -1;
+        private string? aiAnswer;
+        private string? aiActionMessage;
+        private bool aiPending;
+        private ProfileTab? aiAnswerTab;
 
-        public PracticeStatisticsView(PracticeDataStore store, Action<string?> openLibrary, Action openGuide, Action openCoach)
+        [Resolved]
+        private Storage storage { get; set; } = null!;
+
+
+        public PracticeStatisticsView(PracticeDataStore store, Action<string?> openLibrary, Action openCoach)
         {
             this.store = store;
             this.openLibrary = openLibrary;
-            this.openGuide = openGuide;
             this.openCoach = openCoach;
 
             RelativeSizeAxes = Axes.Both;
@@ -205,6 +214,152 @@ namespace osu.Game.Practice
             };
 
             contentHost.Add(content);
+        }
+
+        private Drawable buildProfileAICard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
+            };
+
+            var root = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            var profile = RenmaPlayerProfile.Build(store);
+            var config = PracticeAICoach.Load(storage);
+            bool aiReady = config.Enabled && config.IsConfigured;
+
+            root.Add(new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(6, 0),
+                Children = new Drawable[]
+                {
+                    PracticeText.Icon(FontAwesome.Solid.Magic, 12, PracticeTheme.Accent),
+                    PracticeText.Create("Renma AI", 15, PracticeTheme.TextPrimary, FontWeight.Bold),
+                }
+            });
+
+            root.Add(PracticeText.Create(profile.Describe(), 11, PracticeTheme.TextSecondary, FontWeight.Medium));
+
+            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+
+            if (insight != null && latestEntry != null)
+                root.Add(PracticeText.Create($"Latest attempt ({latestEntry.Title}): {insight.Summary} {insight.SuggestedAction}", 10.5f, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.MaxWidth = 900));
+
+            var actions = new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(8, 0),
+                Margin = new MarginPadding { Top = 2 },
+                Children = new Drawable[]
+                {
+                    new PracticeButton(aiPending ? "Renma is thinking..." : (aiReady ? "Analyze this tab with AI" : "Local insight"), () => runProfileAIAnalysis(profile), 30, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
+                    new PracticeButton("Create AI practice folders", () =>
+                    {
+                        var created = RenmaRecommendationEngine.CreatePracticeFolders(store, profile);
+                        aiActionMessage = created.Count == 0
+                            ? "No analysed maps yet — wait for MinaCalc analysis, then try again."
+                            : $"Updated {created.Count} AI folder{(created.Count == 1 ? string.Empty : "s")}: {string.Join(", ", created.Select(c => $"{c.name} ({c.count})"))}";
+                        RefreshData();
+                    }, 30, 8, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                    new PracticeButton("Open Coach", openCoach, 30, 8, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                }
+            };
+
+            root.Add(actions);
+
+            if (!string.IsNullOrEmpty(aiActionMessage))
+                root.Add(PracticeText.Create(aiActionMessage!, 10.5f, PracticeTheme.Accent, FontWeight.Regular));
+
+            if (aiPending)
+                root.Add(PracticeText.Create("Renma AI is analysing this tab using your local profile, MinaCalc ratings and attempt data...", 10.5f, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            if (!string.IsNullOrWhiteSpace(aiAnswer) && aiAnswerTab == currentTab)
+            {
+                var answerFlow = new OsuTextFlowContainer(t =>
+                {
+                    t.Colour = PracticeTheme.TextSecondary;
+                    t.Font = OsuFont.GetFont(size: 11, weight: FontWeight.Regular);
+                })
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                };
+
+                answerFlow.AddText(aiAnswer!);
+                root.Add(answerFlow);
+            }
+
+            panel.Add(root);
+            return panel;
+        }
+
+        private void runProfileAIAnalysis(RenmaPlayerProfile profile)
+        {
+            if (aiPending)
+                return;
+
+            var config = PracticeAICoach.Load(storage);
+            var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+            string tabContext = $"Profile tab: {currentTab}. Plays: {profile.PlayCount}. Average accuracy: {profile.AverageAccuracy * 100:0.00}%. Most played: {string.Join(", ", profile.MostPlayedTypes)}. Collections: {string.Join(", ", store.Collections.Select(c => $"{c.Name} ({store.GetCollectionEntries(c).Count()})"))}.";
+
+            if (!config.Enabled || !config.IsConfigured)
+            {
+                aiAnswerTab = currentTab;
+                aiAnswer = $"AI provider is offline. Local Renma insight — {profile.Describe()}."
+                           + (latest != null && latestEntry != null ? $" Latest attempt: {latest.Summary} {latest.SuggestedAction}" : " Play a few maps to build a stronger profile.");
+                RefreshData();
+                return;
+            }
+
+            aiPending = true;
+            aiAnswer = null;
+            aiAnswerTab = currentTab;
+            RefreshData();
+
+            string systemPrompt = "You are Renma AI Coach inside Renma, an AI-led osu!mania practice platform. Analyse the selected profile tab using only the local facts, MinaCalc/LN values and attempt telemetry supplied. Be concise (max 120 words), name a concrete weakness or trend, and give one next action. Never invent numbers.";
+            string userPrompt = $"{profile.Describe()}\n{tabContext}\n"
+                                + (latest != null && latestEntry != null ? $"Latest attempt on {latestEntry.Title}: {latest.Summary} Suggested: {latest.SuggestedAction}\n" : string.Empty)
+                                + $"Analyse the {currentTab} tab and tell me what matters and what to do next.";
+
+            _ = Task.Run(async () =>
+            {
+                string answer;
+
+                try
+                {
+                    answer = await PracticeAICoach.AskAsync(config, systemPrompt, userPrompt);
+                }
+                catch (Exception ex)
+                {
+                    answer = $"AI provider unavailable: {ex.Message}";
+                }
+
+                try
+                {
+                    Scheduler.Add(() =>
+                    {
+                        aiPending = false;
+                        aiAnswer = answer;
+                        RefreshData();
+                    });
+                }
+                catch
+                {
+                    // disposed
+                }
+            });
         }
 
         private Drawable buildOverview()
@@ -866,7 +1021,7 @@ namespace osu.Game.Practice
             {
                 bullets.Add("Import beatmaps in the Library to start building your profile.");
                 bullets.Add("Try a first session in the Library and review your accuracy history.");
-                bullets.Add("Use the Guide to VSRGs to learn pattern-based practice methods.");
+                bullets.Add("Ask Renma AI Coach to turn these statistics into a focused practice plan.");
             }
             else
             {
@@ -932,7 +1087,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     new PracticeButton("Open Coach", openCoach, 30, 8),
-                    new PracticeButton("View Guide", openGuide, 30, 8),
+                    new PracticeButton("Ask Renma", openCoach, 30, 8),
                 }
             };
             root.Add(actionFlow);

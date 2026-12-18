@@ -22,7 +22,6 @@ namespace osu.Game.Practice
         Home,
         Library,
         Statistics,
-        Guide,
         Coach,
         Settings,
     }
@@ -71,7 +70,6 @@ namespace osu.Game.Practice
 
         private PracticeLibraryView? libraryView;
         private PracticeStatisticsView? statisticsView;
-        private PracticeGuideView? guideView;
         private PracticeCoachView? coachView;
         private PracticeSettingsView? settingsView;
 
@@ -99,10 +97,6 @@ namespace osu.Game.Practice
 
                 case Key.P:
                     Navigate(PracticePage.Statistics);
-                    return true;
-
-                case Key.G:
-                    Navigate(PracticePage.Guide);
                     return true;
 
                 case Key.C:
@@ -146,7 +140,6 @@ namespace osu.Game.Practice
             homeView = new PracticeHomeView(
                 onPlay: () => Navigate(PracticePage.Library),
                 onStatistics: () => Navigate(PracticePage.Statistics),
-                onGuide: () => Navigate(PracticePage.Guide),
                 onCoach: () => Navigate(PracticePage.Coach),
                 onSettings: () => Navigate(PracticePage.Settings),
                 onExit: exitAction);
@@ -171,7 +164,6 @@ namespace osu.Game.Practice
 
             libraryView = null;
             statisticsView = null;
-            guideView = null;
             coachView = null;
             settingsView = null;
             pendingSettingsSection = section;
@@ -246,7 +238,6 @@ namespace osu.Game.Practice
                             createTopNav("Home", PracticePage.Home),
                             createTopNav("Play", PracticePage.Library),
                             createTopNav("Statistics", PracticePage.Statistics),
-                            createTopNav("Guide to VSRGs", PracticePage.Guide),
                             createTopNav("AI Coach", PracticePage.Coach),
                             createTopNav("Settings", PracticePage.Settings),
                         }
@@ -327,7 +318,6 @@ namespace osu.Game.Practice
                             createSidebarNav("Main Menu", FontAwesome.Solid.Home, PracticePage.Home),
                             createSidebarNav("Play", FontAwesome.Solid.Play, PracticePage.Library),
                             createSidebarNav("Profile", FontAwesome.Solid.ChartBar, PracticePage.Statistics),
-                            createSidebarNav("Guide", FontAwesome.Solid.BookOpen, PracticePage.Guide),
                             createSidebarNav("AI Coach", FontAwesome.Solid.Magic, PracticePage.Coach),
                             createSidebarNav("Settings", FontAwesome.Solid.Cog, PracticePage.Settings),
                         }
@@ -368,7 +358,7 @@ namespace osu.Game.Practice
             currentPage = page;
             bool isHome = page == PracticePage.Home;
             bool isLibrary = page == PracticePage.Library;
-            bool isSidebarPage = page == PracticePage.Statistics || page == PracticePage.Guide || page == PracticePage.Coach || page == PracticePage.Settings;
+            bool isSidebarPage = page == PracticePage.Statistics || page == PracticePage.Coach || page == PracticePage.Settings;
 
             homeView.Alpha = isHome ? 1 : 0;
             libraryRoot.Alpha = isLibrary ? 1 : 0;
@@ -406,7 +396,6 @@ namespace osu.Game.Practice
         private Drawable getOrCreateSidebarPage(PracticePage page)
         {
             statisticsView = null;
-            guideView = null;
             coachView = null;
             settingsView = null;
 
@@ -415,10 +404,9 @@ namespace osu.Game.Practice
 
             return page switch
             {
-                PracticePage.Statistics => statisticsView = new PracticeStatisticsView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Guide), () => Navigate(PracticePage.Coach)),
-                PracticePage.Guide => guideView = new PracticeGuideView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Library), () => Navigate(PracticePage.Coach), () => Navigate(PracticePage.Statistics)),
-                PracticePage.Coach => coachView = new PracticeCoachView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Guide), () => Navigate(PracticePage.Library), () => Navigate(PracticePage.Statistics)),
-                PracticePage.Settings => settingsView = new PracticeSettingsView(config, () => Navigate(PracticePage.Library), queueThemeRebuild, settingsSection),
+                PracticePage.Statistics => statisticsView = new PracticeStatisticsView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Coach)),
+                PracticePage.Coach => coachView = new PracticeCoachView(store, filter => openLibraryWithFilter(filter), () => Navigate(PracticePage.Library), () => Navigate(PracticePage.Statistics), playBeatmap),
+                PracticePage.Settings => settingsView = new PracticeSettingsView(config, () => Navigate(PracticePage.Library), queueThemeRebuild, store, settingsSection),
                 _ => throw new ArgumentOutOfRangeException(nameof(page)),
             };
         }

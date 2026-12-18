@@ -43,6 +43,8 @@ namespace osu.Game.Practice
 
     internal enum LibrarySortMode
     {
+        MinaDescending,
+        MinaAscending,
         StarsDescending,
         StarsAscending,
         Title,
@@ -98,7 +100,7 @@ namespace osu.Game.Practice
         private int? keyFilter;
         private string searchQuery = string.Empty;
 
-        private LibrarySortMode sortMode = LibrarySortMode.StarsDescending;
+        private LibrarySortMode sortMode = LibrarySortMode.MinaDescending;
         private LibraryDetailTab detailTab = LibraryDetailTab.Overview;
 
         private PracticeMapEntry? selectedEntry;
@@ -118,12 +120,12 @@ namespace osu.Game.Practice
 
         private static readonly (string label, double? min, double? max)[] starRanges =
         {
-            ("Stars: Any", null, null),
-            ("Stars: 2.0 – 3.0", 2.0, 3.0),
-            ("Stars: 3.0 – 4.0", 3.0, 4.0),
-            ("Stars: 4.0 – 5.0", 4.0, 5.0),
-            ("Stars: 5.0+", 5.0, null),
-            ("Stars: < 2.0", null, 2.0),
+            ("MinaCalc: Any", null, null),
+            ("MinaCalc: < 10", null, 10.0),
+            ("MinaCalc: 10 – 15", 10.0, 15.0),
+            ("MinaCalc: 15 – 20", 15.0, 20.0),
+            ("MinaCalc: 20 – 25", 20.0, 25.0),
+            ("MinaCalc: 25+", 25.0, null),
         };
 
         private readonly int[] keyModes = { -1, 4, 5, 6, 7, 8 };
@@ -357,7 +359,7 @@ namespace osu.Game.Practice
             keymodeButton = new PracticeChip("Keymode", () => cycleKeyMode(), FontAwesome.Solid.ChevronDown);
             skillsetChip = new PracticeChip("Pattern", () => cycleSkillset(), FontAwesome.Solid.ChevronDown);
             dominantChip = new PracticeChip("Dominant", () => toggleDominant(), FontAwesome.Solid.ChevronDown);
-            starsChip = new PracticeChip("Stars: Any", () => cycleStars(), FontAwesome.Solid.ChevronDown);
+            starsChip = new PracticeChip("MinaCalc: Any", () => cycleStars(), FontAwesome.Solid.ChevronDown);
             moreChip = new PracticeChip("More Filters", () => cyclePlayedFilter(), FontAwesome.Solid.SlidersH);
 
             searchBox = new PracticeSearchBox
@@ -401,7 +403,7 @@ namespace osu.Game.Practice
                 }
             };
 
-            sortButton = new PracticeLinkButton("Sort by: Star Rating", () => cycleSort(), 11, PracticeTheme.TextSecondary, PracticeTheme.TextPrimary, FontAwesome.Solid.ChevronDown);
+            sortButton = new PracticeLinkButton("Sort by: MinaCalc", () => cycleSort(), 11, PracticeTheme.TextSecondary, PracticeTheme.TextPrimary, FontAwesome.Solid.ChevronDown);
 
             var headerRow = new Container
             {
@@ -812,6 +814,8 @@ namespace osu.Game.Practice
 
             string label = sortMode switch
             {
+                LibrarySortMode.MinaDescending => "MinaCalc",
+                LibrarySortMode.MinaAscending => "MinaCalc (Low)",
                 LibrarySortMode.StarsDescending => "Star Rating",
                 LibrarySortMode.StarsAscending => "Star Rating (Low)",
                 LibrarySortMode.Title => "Title",
@@ -859,10 +863,17 @@ namespace osu.Game.Practice
             else
             {
                 var collection = store.Collections.FirstOrDefault(c => string.Equals(c.Name, filter, StringComparison.OrdinalIgnoreCase));
+
                 if (collection != null)
                 {
                     section = LibrarySection.CustomCollection;
                     selectedCollection = collection;
+                }
+                else
+                {
+                    searchQuery = filter;
+                    if (searchBox != null)
+                        searchBox.Current.Value = filter;
                 }
             }
 
@@ -901,9 +912,9 @@ namespace osu.Game.Practice
             if (keyFilter != null)
                 entries = entries.Where(e => e.KeyCount == keyFilter);
             if (minStars != null)
-                entries = entries.Where(e => e.Stars >= minStars.Value);
+                entries = entries.Where(e => minaOverall(e) >= minStars.Value);
             if (maxStars != null)
-                entries = entries.Where(e => e.Stars >= 0 && e.Stars < maxStars.Value);
+                entries = entries.Where(e => minaOverall(e) >= 0 && minaOverall(e) < maxStars.Value);
             if (playedOnly != null)
                 entries = playedOnly == true ? entries.Where(e => e.PlayCount > 0) : entries.Where(e => e.PlayCount == 0);
 
@@ -944,7 +955,7 @@ namespace osu.Game.Practice
             renderList();
             updateChipLabels();
 
-            if (!string.IsNullOrEmpty(selectedSkillset) || dominantOnly)
+            if (!string.IsNullOrEmpty(selectedSkillset) || dominantOnly || sortMode == LibrarySortMode.MinaDescending || sortMode == LibrarySortMode.MinaAscending)
                 ensureSkillAnalyses();
         }
 
@@ -965,7 +976,7 @@ namespace osu.Game.Practice
                             return;
 
                         int analyzed = store.Entries.Count(e => e.Analysis != null);
-                        if (analyzed != lastSkillRefreshCount && (!string.IsNullOrEmpty(selectedSkillset) || dominantOnly))
+                        if (analyzed != lastSkillRefreshCount && (sortMode == LibrarySortMode.MinaDescending || sortMode == LibrarySortMode.MinaAscending || !string.IsNullOrEmpty(selectedSkillset) || dominantOnly))
                         {
                             lastSkillRefreshCount = analyzed;
                             filtered = computeFiltered(true);
@@ -977,10 +988,23 @@ namespace osu.Game.Practice
             }
         }
 
+        private static double minaOverall(PracticeMapEntry entry) => entry.Analysis?.MinaCalc?.Overall ?? -1;
+
         private void sortEntries(List<PracticeMapEntry> list)
         {
             switch (sortMode)
             {
+                case LibrarySortMode.MinaDescending:
+                    list.Sort((a, b) => minaOverall(b).CompareTo(minaOverall(a)));
+                    break;
+                case LibrarySortMode.MinaAscending:
+                    list.Sort((a, b) =>
+                    {
+                        double ma = minaOverall(a);
+                        double mb = minaOverall(b);
+                        return (ma < 0 ? double.MaxValue : ma).CompareTo(mb < 0 ? double.MaxValue : mb);
+                    });
+                    break;
                 case LibrarySortMode.StarsDescending:
                     list.Sort((a, b) => b.Stars.CompareTo(a.Stars));
                     break;
@@ -1207,7 +1231,9 @@ namespace osu.Game.Practice
                         Children = new Drawable[]
                         {
                             createHeroPill(entry.KeyModeLabel),
-                            createHeroPill($"{entry.StarsText} ★"),
+                            createHeroPill(entry.Analysis?.MinaCalc != null
+                                ? $"MSD {entry.Analysis.MinaCalc.Overall:0.##}{(entry.Analysis.MinaCalc.Ln > 0 ? $" · LN {entry.Analysis.MinaCalc.Ln:0.##}" : string.Empty)}"
+                                : $"{entry.StarsText} ★"),
                         }
                     }
                 }
@@ -1886,7 +1912,7 @@ namespace osu.Game.Practice
                         aiPatternPending.Add(entryId);
                         Scheduler.Add(buildDetail);
 
-                        string systemPrompt = "You are the AI pattern analyst inside mania.practice, an osu!mania/VSRG practice client. "
+                        string systemPrompt = "You are the AI pattern analyst inside Renma, an osu!mania/VSRG practice client. "
                                               + "Explain pattern breakdowns conservatively, concisely (2-4 short sentences), and only use the supplied statistics. "
                                               + "Remember: a run is one continuous occurrence of a pattern in consecutive rows; stream-family runs are not the same as note counts; "
                                               + "jumpstreams = stream + jumps, handstreams = stream + hands, isolated jumps/hands are separate chord patterns; rice = tap notes; long notes = hold notes.";
@@ -2301,7 +2327,9 @@ namespace osu.Game.Practice
                     new PracticeInfoRow("Mapper", entry.Creator),
                     new PracticeInfoRow("Difficulty", entry.DifficultyName),
                     new PracticeInfoRow("Key Mode", entry.KeyModeLabel),
-                    new PracticeInfoRow("Star Rating", entry.StarsText),
+                    new PracticeInfoRow("MinaCalc Overall", entry.Analysis?.MinaCalc != null ? $"{entry.Analysis.MinaCalc.Overall:0.##} MSD" : "Analysing..."),
+                new PracticeInfoRow("LN (Renma MinaCalc)", entry.Analysis?.MinaCalc != null && entry.Analysis.MinaCalc.Ln > 0 ? $"{entry.Analysis.MinaCalc.Ln:0.##} LN" : "—"),
+                new PracticeInfoRow("Star Rating (legacy)", entry.StarsText),
                     new PracticeInfoRow("BPM", entry.BpmText),
                     new PracticeInfoRow("Length", entry.LengthText),
                     new PracticeInfoRow("Beatmap ID", entry.Beatmap.OnlineID > 0 ? entry.Beatmap.OnlineID.ToString() : "Local"),
@@ -2400,13 +2428,13 @@ namespace osu.Game.Practice
                 }
             };
 
-            starText = PracticeText.Create(entry.StarsText, 14, PracticeTheme.TextPrimary, FontWeight.SemiBold);
+            starText = PracticeText.Create(entry.Analysis?.MinaCalc != null ? $"{entry.Analysis.MinaCalc.Overall:0.##}" : entry.StarsText, 14, PracticeTheme.TextPrimary, FontWeight.SemiBold);
 
             starText.Anchor = Anchor.TopRight;
             starText.Origin = Anchor.TopRight;
             starText.Position = new Vector2(-34, 14);
 
-            var starIcon = PracticeText.Icon(FontAwesome.Solid.Star, 10, PracticeTheme.TextPrimary);
+            var starIcon = PracticeText.Icon(FontAwesome.Solid.Magic, 10, PracticeTheme.TextPrimary);
             starIcon.Anchor = Anchor.TopRight;
             starIcon.Origin = Anchor.TopRight;
             starIcon.Position = new Vector2(-12, 18);
@@ -2423,7 +2451,14 @@ namespace osu.Game.Practice
 
         public void UpdateStars(double stars)
         {
-            starText.Text = $"{stars:0.##}";
+            starText.Text = entry.Analysis?.MinaCalc != null ? $"{entry.Analysis.MinaCalc.Overall:0.##}" : $"{stars:0.##}";
+        }
+
+        public void UpdateMina()
+        {
+            if (entry.Analysis?.MinaCalc != null)
+                starText.Text = $"{entry.Analysis.MinaCalc.Overall:0.##}";
+            updateTags();
         }
 
         public void UpdateTags()
@@ -2437,6 +2472,9 @@ namespace osu.Game.Practice
 
             if (entry.Analysis != null)
             {
+                if (entry.Analysis.MinaCalc != null)
+                    tagsFlow.Add(createTag($"MSD {entry.Analysis.MinaCalc.Overall:0.##}"));
+
                 tagsFlow.Add(createTag(entry.Analysis.DominantPattern));
 
                 string? secondary = entry.Analysis.PatternTags.FirstOrDefault(t => t != entry.Analysis.DominantPattern);

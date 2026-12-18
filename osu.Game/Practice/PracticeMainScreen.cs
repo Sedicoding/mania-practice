@@ -12,7 +12,7 @@ using osu.Game.Screens.Play;
 namespace osu.Game.Practice
 {
     /// <summary>
-    /// Root screen for the mania.practice client. This is a real osu! screen, not an overlay on the
+    /// Root screen for the Renma client. This is a real osu! screen, not an overlay on the
     /// upstream main menu, so upstream overlays, toolbar hotkeys and background controls stay out of the way.
     /// </summary>
     internal partial class PracticeMainScreen : OsuScreen

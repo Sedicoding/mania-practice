@@ -1,6 +1,6 @@
-# mania.practice
+# Renma
 
-An offline osu!mania practice client based on osu!lazer. It supports native mania maps and lazer's standard-to-mania conversions, with a separate local beatmap and score library.
+Renma is an AI-led practice platform for osu!mania based on osu!lazer. It supports native mania maps and lazer's standard-to-mania conversions, with a separate local beatmap and score library.
 
 Run `dotnet run --project mania.Practice.Desktop` from this checkout using the SDK selected by `global.json`.
 

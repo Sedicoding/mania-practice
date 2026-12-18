@@ -164,7 +164,7 @@ namespace osu.Game.Practice
             {
                 // Recommended attribution headers for OpenRouter.
                 request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/Sedicoding/mania-practice");
-                request.Headers.TryAddWithoutValidation("X-Title", "mania.practice");
+                request.Headers.TryAddWithoutValidation("X-Title", "Renma");
             }
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

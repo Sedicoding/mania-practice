@@ -17,7 +17,7 @@ namespace osu.Game.Practice
         public PracticeGame(string[] imports)
             : base(imports)
         {
-            Name = "mania.practice";
+            Name = "Renma";
             API = new OfflinePracticeAPI();
         }
 

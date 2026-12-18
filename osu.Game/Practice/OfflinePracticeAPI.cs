@@ -24,6 +24,6 @@ namespace osu.Game.Practice
         SessionVerificationMethod? IAPIProvider.SessionVerificationMethod => null;
 
         RegistrationRequest.RegistrationRequestErrors IAPIProvider.CreateAccount(string email, string username, string password) =>
-            new RegistrationRequest.RegistrationRequestErrors { Message = "mania.practice uses a local profile." };
+            new RegistrationRequest.RegistrationRequestErrors { Message = "Renma uses a local profile." };
     }
 }

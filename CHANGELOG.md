@@ -165,6 +165,16 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - Pattern classifier v5/v6: isolated jump/hand chords now classify as **Jumps** / **Hands** instead of Technical/Long Notes dominance, Long Notes weights recalibrated, run-count definitions clarified in UI, and Pattern Tags reduced to compact wrapping chips (max 5).
 - `native/minacalc/build.ps1` included for reproducible DLL rebuilds.
 
+## Renma overhaul: AI-led practice platform
+
+- **Renma rebrand**: visible branding, About, Home, loader badge and window title now say **Renma** — “AI-led practice platform for osu!mania”. Version `0.2.0`; desktop output is now `Renma.exe`. Storage key remains `mania.practice` so existing profiles, scores, collections, themes and AI config are preserved.
+- **Guide removed**: deleted Guide to VSRGs page, home/nav/sidebar entries, hotkey, Results/Statistics guide links and guide-only references. Results actions now point to Renma AI Coach / Attempt debrief.
+- **MinaCalc extended with LN (long notes)**: native MinaCalc bridge now accepts hold durations, computes LN pressure/rating from hold coverage, hold density, simultaneous holds and hybrid taps, and returns a 9th **LN** skillset on the MinaCalc scale. Added multi-rate evaluation (0.8x–1.2x) cached as `MinaRateCurve`. Library sorts by **MinaCalc** by default, shows MSD values and LN ratings on cards/hero/details, MinaCalc range filters replace star filters, and MinaCalc + LN appear in the Difficulty panel and Results Analysis card. Star rating is now legacy metadata only.
+- **Renma AI Coach rebuilt**: landing screen greets with MinaCalc level, LN/skillset chips, most-played map types; suggests beatmaps from a deterministic recommendation engine using MinaCalc level, weakest skillset, keymode/BPM/length preferences and rate curve. Unranked profiles (fewer than 3 plays) are greeted with **“Play a few beatmaps first”** plus starter picks. Includes latest attempt debrief (accuracy, misses, timing bias, UR, weak section/column/LN release analysis from score hit events), AI practice folder creation and grounded Ask Renma chat with local commands (`create an LN practice folder`) and AI action tags.
+- **AI practice folders / collections**: added `UpsertCollection`, `AddToCollection`, `RemoveFromCollection`, `DeleteCollection`, `GetCollection`; Renma generates and refreshes `Renma · {Skillset} Focus` practice collections from MinaCalc weaknesses/play history without touching user collections. Coach and Statistics can create/refresh folders and open them in Library.
+- **AI across Profile/Statistics and Settings**: every Profile tab now includes a Renma AI card (MinaCalc profile summary, latest attempt debrief, AI tab analysis, AI folder creation). Every Settings section includes a Renma AI Settings Advisor that reviews settings against profile/timing data and can apply safe setting changes via structured AI actions; AI Coach provider config stays OpenRouter-compatible.
+- Added `RenmaBrain.cs` (player profile, recommendation engine, practice folders, attempt/section analyzer).
+
 ## Key files
 
 | Area | Files |

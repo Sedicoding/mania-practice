@@ -63,6 +63,7 @@ namespace osu.Game.Practice
         private bool historyLoaded;
         private bool patternProfileComputed;
         private VSRGPatternProfile? patternProfile;
+        private MinaCalcResult? minaResult;
         private List<ScoreInfo> historyScores = new List<ScoreInfo>();
 
         public PracticeResultsScreen(ScoreInfo score)
@@ -139,10 +140,6 @@ namespace osu.Game.Practice
                     navigateTo(PracticePage.Statistics);
                     return true;
 
-                case Key.G:
-                    navigateTo(PracticePage.Guide);
-                    return true;
-
                 case Key.C:
                     navigateTo(PracticePage.Coach);
                     return true;
@@ -184,7 +181,6 @@ namespace osu.Game.Practice
 
             navFlow.Add(new PracticeSidebarButton("Play", () => navigateTo(PracticePage.Library), FontAwesome.Solid.Home, height: 42, relativeX: false, width: 214));
             navFlow.Add(new PracticeSidebarButton("Statistics", () => navigateTo(PracticePage.Statistics), FontAwesome.Solid.ChartBar, height: 42, relativeX: false, width: 214));
-            navFlow.Add(new PracticeSidebarButton("Guide", () => navigateTo(PracticePage.Guide), FontAwesome.Solid.BookOpen, height: 42, relativeX: false, width: 214));
             navFlow.Add(new PracticeSidebarButton("AI Coach", () => navigateTo(PracticePage.Coach), FontAwesome.Solid.Magic, height: 42, relativeX: false, width: 214));
             navFlow.Add(new PracticeSidebarButton("Settings", () => navigateTo(PracticePage.Settings), FontAwesome.Solid.Cog, height: 42, relativeX: false, width: 214));
 
@@ -396,7 +392,7 @@ namespace osu.Game.Practice
         {
             contentHost.Add(buildSummaryCard());
 
-            var row1 = twoColumn(buildTimingCard(), buildPatternCard(), 300);
+            var row1 = twoColumn(buildTimingCard(), buildMinaDifficultyCard(), 390);
             contentHost.Add(row1);
 
             var row2 = twoColumn(buildWeakSectionCard(), buildRecommendationsCard(), 190);
@@ -637,6 +633,9 @@ namespace osu.Game.Practice
                 int keyCount = Math.Max(1, ruleset.GetVariantForBeatmap(Beatmap.Value.BeatmapInfo));
                 var playable = Beatmap.Value.GetPlayableBeatmap(Ruleset.Value, Mods.Value);
                 patternProfile = VSRGPatternClassifier.Analyze(playable.HitObjects, keyCount, Beatmap.Value.BeatmapInfo.BPM, playable.ControlPointInfo?.TimingPoints);
+
+                if (MinaCalcInterop.TryCalculate(playable.HitObjects, keyCount, out MinaCalcResult? calculatedMina))
+                    minaResult = calculatedMina;
             }
             catch
             {
@@ -745,6 +744,44 @@ namespace osu.Game.Practice
             }
 
             panel.Add(grid);
+            return panel;
+        }
+
+        private Drawable buildMinaDifficultyCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 390,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            flow.Add(PracticeText.Create("MinaCalc Difficulty", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold));
+            flow.Add(PracticeText.Create($"Etterna MinaCalc v{MinaCalcInterop.Version} · LN-aware Renma extension · 93% goal", 9, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            getPatternProfile();
+            var mina = minaResult;
+
+            if (mina == null)
+            {
+                flow.Add(PracticeText.Create("MinaCalc analysis is unavailable for this play.", 10.5f, PracticeTheme.TextSecondary, FontWeight.Regular));
+            }
+            else
+            {
+                double maxValue = Math.Max(1, mina.Values.Max(x => x));
+                foreach (var (name, value) in mina.AsList())
+                    flow.Add(new PracticeMeterRow(name, value, maxValue, PracticeTheme.Num(value, "0.##")));
+            }
+
+            panel.Add(flow);
             return panel;
         }
 
@@ -882,7 +919,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     new PracticeButton("Open AI Coach", () => navigateTo(PracticePage.Coach), 32, 8),
-                    new PracticeButton("View Guide", () => navigateTo(PracticePage.Guide), 32, 8),
+                    new PracticeButton("View Guide", () => navigateTo(PracticePage.Coach), 32, 8),
                 }
             };
             panel.Add(buttons);
@@ -1074,7 +1111,7 @@ namespace osu.Game.Practice
 
         private void buildLearningTab()
         {
-            contentHost.Add(buildLearningCard("Pattern Review", "Read about the patterns in this map and how to approach them with better timing and control.", "Open Guide", () => navigateTo(PracticePage.Guide)));
+            contentHost.Add(buildLearningCard("Renma Debrief", "Ask Renma to explain this attempt and turn weak sections into focused practice.", "Open AI Coach", () => navigateTo(PracticePage.Coach)));
             contentHost.Add(buildLearningCard("Build a Practice Plan", "The AI Coach can turn your recent scores into a short, focused practice plan using local data only.", "Open AI Coach", () => navigateTo(PracticePage.Coach)));
             contentHost.Add(buildLearningCard("Track Your Progress", "Your profile tracks accuracy trends, play history and collection coverage from every local play.", "Open Profile", () => navigateTo(PracticePage.Statistics)));
         }

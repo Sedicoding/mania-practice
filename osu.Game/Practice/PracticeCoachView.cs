@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions;
@@ -10,22 +12,26 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Platform;
+using osu.Game.Beatmaps;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Sprites;
-using osu.Game.Graphics.UserInterface;
 using osuTK;
 using osuTK.Graphics;
 
 namespace osu.Game.Practice
 {
+    /// <summary>
+    /// Renma AI Coach landing screen: greets the player with their MinaCalc level, deterministic
+    /// beatmap recommendations, latest attempt debrief, AI practice folders and the grounded Ask Renma chat.
+    /// </summary>
     internal partial class PracticeCoachView : CompositeDrawable
     {
         private readonly PracticeDataStore store;
         private readonly Action<string?> openLibraryFiltered;
-        private readonly Action openGuide;
         private readonly Action openLibrary;
         private readonly Action openProfile;
+        private readonly Action<BeatmapInfo> playBeatmap;
 
         [Resolved]
         private Storage storage { get; set; } = null!;
@@ -33,14 +39,19 @@ namespace osu.Game.Practice
         private FillFlowContainer contentHost = null!;
         private FillFlowContainer? answerFlow;
         private string lastAnswer = string.Empty;
+        private string? folderMessage;
+        private string? aiDebriefAnswer;
+        private bool aiDebriefPending;
+        private bool refreshScheduled;
+        private int pendingAnalyses;
 
-        public PracticeCoachView(PracticeDataStore store, Action<string?> openLibraryFiltered, Action openGuide, Action openLibrary, Action openProfile)
+        public PracticeCoachView(PracticeDataStore store, Action<string?> openLibraryFiltered, Action openLibrary, Action openProfile, Action<BeatmapInfo> playBeatmap)
         {
             this.store = store;
             this.openLibraryFiltered = openLibraryFiltered;
-            this.openGuide = openGuide;
             this.openLibrary = openLibrary;
             this.openProfile = openProfile;
+            this.playBeatmap = playBeatmap;
 
             RelativeSizeAxes = Axes.Both;
         }
@@ -48,35 +59,7 @@ namespace osu.Game.Practice
         protected override void LoadComplete()
         {
             base.LoadComplete();
-
-            AddInternal(new Container
-            {
-                RelativeSizeAxes = Axes.X,
-                Height = 78,
-                Padding = new MarginPadding { Left = 32, Right = 32, Top = 18 },
-                Children = new Drawable[]
-                {
-                    PracticeText.Create("AI Coach", 28, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
-                    {
-                        t.Anchor = Anchor.TopLeft;
-                        t.Origin = Anchor.TopLeft;
-                    }),
-                    PracticeText.Create("Local, rule-based practice recommendations with optional AI provider (OpenAI-compatible endpoint)", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
-                    {
-                        t.Anchor = Anchor.BottomLeft;
-                        t.Origin = Anchor.BottomLeft;
-                        t.Position = new Vector2(0, -4);
-                    }),
-                    new Box
-                    {
-                        Anchor = Anchor.BottomLeft,
-                        Origin = Anchor.BottomLeft,
-                        RelativeSizeAxes = Axes.X,
-                        Height = 1,
-                        Colour = PracticeTheme.BorderSoft,
-                    }
-                }
-            });
+            buildHeader();
 
             AddInternal(new Container
             {
@@ -99,12 +82,61 @@ namespace osu.Game.Practice
             buildContent();
         }
 
+        private void buildHeader()
+        {
+            var header = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 84,
+                Padding = new MarginPadding { Left = 32, Right = 32, Top = 18 },
+            };
+
+            header.AddRange(new Drawable[]
+            {
+                PracticeText.Create("Renma AI Coach", 28, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
+                {
+                    t.Anchor = Anchor.TopLeft;
+                    t.Origin = Anchor.TopLeft;
+                }),
+                PracticeText.Create("Recommendations, attempt debriefs and practice folders driven by MinaCalc, LN analysis and your local play history", 12, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                {
+                    t.Anchor = Anchor.BottomLeft;
+                    t.Origin = Anchor.BottomLeft;
+                    t.Position = new Vector2(0, -4);
+                }),
+                new Box
+                {
+                    Anchor = Anchor.BottomLeft,
+                    Origin = Anchor.BottomLeft,
+                    RelativeSizeAxes = Axes.X,
+                    Height = 1,
+                    Colour = PracticeTheme.BorderSoft,
+                }
+            });
+
+            AddInternal(header);
+        }
+
         public void RefreshData()
         {
             if (!IsLoaded)
                 return;
 
             buildContent();
+        }
+
+        private void requestRefresh()
+        {
+            if (refreshScheduled)
+                return;
+
+            refreshScheduled = true;
+
+            Scheduler.AddDelayed(() =>
+            {
+                refreshScheduled = false;
+                RefreshData();
+            }, 350);
         }
 
         private void buildContent()
@@ -114,105 +146,97 @@ namespace osu.Game.Practice
 
             contentHost.Clear();
 
-            var scores = store.AllScores;
-            var playedEntries = store.Entries.Where(e => e.PlayCount > 0).ToList();
-            var analysed = playedEntries.Where(e => e.Analysis != null).ToList();
+            pendingAnalyses = 0;
 
-            // trigger analysis for played maps so recommendations improve over time
-            foreach (var entry in playedEntries)
+            foreach (var entry in store.Entries)
             {
                 if (entry.Analysis == null && !entry.AnalysisUnavailable)
                 {
-                    store.RequestAnalysis(entry, _ =>
-                    {
-                        if (IsLoaded)
-                            Scheduler.Add(RefreshData);
-                    });
+                    pendingAnalyses++;
+                    var captured = entry;
+                    store.RequestAnalysis(captured, _ => Scheduler.Add(requestRefresh));
                 }
             }
 
-            var flow = contentHost;
+            var profile = RenmaPlayerProfile.Build(store);
+            var recommendations = RenmaRecommendationEngine.Recommend(store, profile, 5);
 
-            double avgAcc = scores.Count > 0 ? scores.Average(s => s.Accuracy) * 100 : 0;
-            var skillCounts = analysed.GroupBy(e => e.Analysis!.DominantSkillset)
-                                      .OrderByDescending(g => g.Count())
-                                      .ToDictionary(g => g.Key, g => g.Count());
+            contentHost.Add(buildGreetingCard(profile));
 
-            string topSkill = skillCounts.Keys.FirstOrDefault() ?? "Balanced";
-            string? weakSkill = skillCounts.Keys.LastOrDefault();
+            if (!profile.IsRanked)
+                contentHost.Add(buildUnrankedCard(profile, recommendations));
+            else
+                contentHost.Add(buildSuggestedMapsCard(profile, recommendations));
 
-            flow.Add(buildSummaryCard(scores, avgAcc, topSkill, weakSkill));
-
-            flow.Add(buildFocusAreasCard(avgAcc, topSkill, weakSkill, playedEntries));
-
-            flow.Add(buildSuggestedSessionsCard(topSkill, weakSkill, avgAcc));
-
-            flow.Add(buildAskCoachCard());
+            contentHost.Add(buildDebriefCard(profile));
+            contentHost.Add(buildPracticeFoldersCard(profile));
+            contentHost.Add(buildAskCoachCard(profile, recommendations));
         }
 
-        private Drawable buildSummaryCard(List<Scoring.ScoreInfo> scores, double avgAcc, string topSkill, string? weakSkill)
+        private Drawable buildGreetingCard(RenmaPlayerProfile profile)
         {
+            var config = PracticeAICoach.Load(storage);
+            bool aiReady = config.Enabled && config.IsConfigured;
+
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
                 RelativeSizeAxes = Axes.X,
-                Height = 172,
+                AutoSizeAxes = Axes.Y,
                 Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
             };
 
-            var header = new FillFlowContainer
+            var flow = new FillFlowContainer
             {
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
-                Direction = FillDirection.Horizontal,
-                Spacing = new Vector2(10, 0),
-                Children = new Drawable[]
-                {
-                    PracticeText.Icon(FontAwesome.Solid.Magic, 16, PracticeTheme.TextPrimary),
-                    PracticeText.Create("Coach Summary", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                }
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
             };
-            panel.Add(header);
 
-            string summary;
-            if (scores.Count == 0)
+            flow.Add(PracticeText.Icon(FontAwesome.Solid.Magic, 16, PracticeTheme.Accent));
+            flow.Add(PracticeText.Create(profile.PlayCount == 0 ? "Welcome to Renma" : "Welcome back to Renma", 20, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create(profile.Describe(), 12, profile.IsRanked ? PracticeTheme.TextSecondary : PracticeTheme.Accent, FontWeight.Medium));
+            flow.Add(PracticeText.Create(aiReady
+                ? $"AI provider ready · {config.Model} · {PracticeAICoach.NormalizeEndpoint(config.Endpoint)}"
+                : "AI provider offline · configure OpenRouter or a local model in Settings → AI Coach. Deterministic Renma analysis still works offline.", 10, aiReady ? PracticeTheme.Accent : PracticeTheme.TextMuted, FontWeight.Regular));
+
+            if (profile.IsRanked)
             {
-                summary = "Welcome! You have not played any maps in this local profile yet. Start with a comfortable map from the Library, then come back here for personalized recommendations based on your runs.";
+                var skillChips = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Full,
+                    Spacing = new Vector2(6, 6),
+                    Margin = new MarginPadding { Top = 4 },
+                };
+
+                foreach (var skill in profile.SkillsetRatings.Where(p => p.Key != "Overall" && p.Value > 0).OrderByDescending(p => p.Value))
+                    skillChips.Add(createPill($"{skill.Key} {skill.Value:0.0}"));
+
+                flow.Add(skillChips);
+                flow.Add(PracticeText.Create($"Most played: {string.Join(" · ", profile.MostPlayedTypes)}", 10, PracticeTheme.TextMuted, FontWeight.Regular));
             }
-            else
-            {
-                summary = $"You have recorded {scores.Count} local play{(scores.Count == 1 ? string.Empty : "s")} with an average accuracy of {PracticeTheme.Num(avgAcc, "0.00")}%. Your most played pattern type is {topSkill}.";
-                if (weakSkill != null && weakSkill != topSkill)
-                    summary += $" Your least covered pattern among played maps is {weakSkill}.";
-            }
 
-            panel.Add(PracticeText.Create(summary, 12, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            var actions = new FillFlowContainer
             {
-                t.Anchor = Anchor.TopLeft;
-                t.Origin = Anchor.TopLeft;
-                t.Position = new Vector2(0, 38);
-                t.RelativeSizeAxes = Axes.X;
-                t.Width = 0.86f;
-            }));
-
-            var chips = new FillFlowContainer
-            {
-                Anchor = Anchor.BottomLeft,
-                Origin = Anchor.BottomLeft,
                 AutoSizeAxes = Axes.Both,
                 Direction = FillDirection.Horizontal,
                 Spacing = new Vector2(8, 0),
+                Margin = new MarginPadding { Top = 4 },
                 Children = new Drawable[]
                 {
-                    new PracticeButton("Open Library", openLibrary, 30, 10, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
+                    new PracticeButton("Open Library", openLibrary, 30, 10, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
                     new PracticeButton("Open Profile", openProfile, 30, 10, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
                 }
             };
-            panel.Add(chips);
 
+            flow.Add(actions);
+            panel.Add(flow);
             return panel;
         }
 
-        private Drawable buildFocusAreasCard(double avgAcc, string topSkill, string? weakSkill, List<PracticeMapEntry> playedEntries)
+        private Drawable buildUnrankedCard(RenmaPlayerProfile profile, List<RenmaRecommendation> starterRecommendations)
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
@@ -227,79 +251,108 @@ namespace osu.Game.Practice
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Vertical,
                 Spacing = new Vector2(0, 10),
-                Children = new Drawable[]
-                {
-                    PracticeText.Create("Focus Areas", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                }
             };
 
-            var items = new List<(string title, string description, string filter, string actionLabel)>();
+            flow.Add(PracticeText.Create("Play a few beatmaps first", 18, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create($"Renma has {profile.PlayCount} local play{(profile.PlayCount == 1 ? string.Empty : "s")}. Play at least 3 maps so MinaCalc can rank your skillsets and recommend maps that actually fit your level.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
 
-            if (playedEntries.Count == 0)
+            if (starterRecommendations.Count > 0)
             {
-                items.Add(("Explore the library", "Find a few 4K maps around your comfort level and play a full run to seed the coach.", "4K", "Browse maps"));
-                items.Add(("Learn the patterns", "Read the Patterns section in the VSRG guide to recognise jumps, streams and jacks.", "Jumpstreams", "Open guide"));
-                items.Add(("Set up your timing", "Check audio offset and background preferences in Settings before long sessions.", "Streams", "View guide"));
+                flow.Add(PracticeText.SectionLabel("Starter picks while unranked"));
+
+                foreach (var rec in starterRecommendations.Take(3))
+                    flow.Add(buildRecommendationRow(rec));
+            }
+            else if (pendingAnalyses > 0)
+            {
+                flow.Add(PracticeText.Create($"Analysing {pendingAnalyses} beatmap{(pendingAnalyses == 1 ? string.Empty : "s")} with MinaCalc...", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private Drawable buildSuggestedMapsCard(RenmaPlayerProfile profile, List<RenmaRecommendation> recommendations)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 10),
+            };
+
+            flow.Add(PracticeText.Create("Suggested Beatmaps", 18, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create($"Selected from your MinaCalc level ({profile.OverallRating:0.##} overall) and most played: {string.Join(", ", profile.MostPlayedTypes)}. Focus: {profile.WeakestSkillset}.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            if (recommendations.Count == 0)
+            {
+                flow.Add(PracticeText.Create(pendingAnalyses > 0
+                    ? $"Analysing {pendingAnalyses} beatmap{(pendingAnalyses == 1 ? string.Empty : "s")} with MinaCalc... recommendations will appear shortly."
+                    : "No analysed maps available yet. Open the Library to import or select beatmaps.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
             }
             else
             {
-                if (weakSkill != null)
-                {
-                    items.Add(($"Build {weakSkill} consistency", $"Your current profile has the fewest recorded plays on {weakSkill} maps. Start with lower star ratings and focus on clean hits.", weakSkill, "Find maps"));
-                }
-
-                items.Add(($"Strengthen your {topSkill}", $"You enjoy {topSkill}-focused maps. Push into slightly higher star ratings and review accuracy after each session.", topSkill, "Browse maps"));
-
-                if (avgAcc < 95 && avgAcc > 0)
-                    items.Add(("Accuracy recovery", "Your average accuracy has room to grow. Focus on reading first; speed will follow as patterns become familiar.", "Streams", "Open guide"));
-                else
-                    items.Add(("Timing polish", "Use short repeated sections and check UR after each run to keep your timing stable.", "Trills", "Open guide"));
-            }
-
-            foreach (var item in items)
-            {
-                var row = new Container
-                {
-                    RelativeSizeAxes = Axes.X,
-                    Height = 62,
-                };
-
-                row.Add(new FillFlowContainer
-                {
-                    Anchor = Anchor.CentreLeft,
-                    Origin = Anchor.CentreLeft,
-                    AutoSizeAxes = Axes.Both,
-                    Direction = FillDirection.Vertical,
-                    Spacing = new Vector2(0, 3),
-                    Children = new Drawable[]
-                    {
-                        PracticeText.Create(item.title, 13, PracticeTheme.TextPrimary, FontWeight.SemiBold),
-                        PracticeText.Create(item.description, 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.MaxWidth = 620),
-                    }
-                });
-
-                string filter = item.filter;
-                string actionLabel = item.actionLabel;
-                row.Add(new PracticeButton(item.actionLabel, () =>
-                {
-                    if (actionLabel.Contains("guide", StringComparison.OrdinalIgnoreCase))
-                        openGuide();
-                    else
-                        openLibraryFiltered(filter);
-                }, 30, 8).With(b =>
-                {
-                    b.Anchor = Anchor.CentreRight;
-                    b.Origin = Anchor.CentreRight;
-                }));
-
-                flow.Add(row);
+                foreach (var rec in recommendations)
+                    flow.Add(buildRecommendationRow(rec));
             }
 
             panel.Add(flow);
             return panel;
         }
 
-        private Drawable buildSuggestedSessionsCard(string topSkill, string? weakSkill, double avgAcc)
+        private Drawable buildRecommendationRow(RenmaRecommendation rec)
+        {
+            var row = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 78,
+                Children = new Drawable[]
+                {
+                    new Box
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Colour = PracticeTheme.SurfaceRaised,
+                    },
+                    new FillFlowContainer
+                    {
+                        Anchor = Anchor.CentreLeft,
+                        Origin = Anchor.CentreLeft,
+                        Position = new Vector2(12, 0),
+                        RelativeSizeAxes = Axes.X,
+                        Width = 0.78f,
+                        AutoSizeAxes = Axes.Y,
+                        Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, 2),
+                        Children = new Drawable[]
+                        {
+                            PracticeText.Truncating($"{rec.Entry.Title}  [{rec.Entry.DifficultyName}]", 12, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t => t.MaxWidth = 520),
+                            PracticeText.Create($"{rec.Entry.KeyCount}K · {rec.Entry.Bpm:0} BPM · {rec.Entry.Length / 1000.0:0}:{rec.Entry.Length / 1000 % 60:00} · MSD {rec.MapOverall:0.##} · {rec.DominantSkillset}", 10, PracticeTheme.TextSecondary, FontWeight.Regular),
+                            PracticeText.Truncating(rec.Reason, 9.5f, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.MaxWidth = 520),
+                        }
+                    },
+                    new PracticeButton("Play", () => playBeatmap(rec.Entry.Beatmap), 32, 9, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText).With(b =>
+                    {
+                        b.Anchor = Anchor.CentreRight;
+                        b.Origin = Anchor.CentreRight;
+                        b.Position = new Vector2(-12, 0);
+                    }),
+                }
+            };
+
+            row.Masking = true;
+            row.CornerRadius = 8;
+            return row;
+        }
+
+        private Drawable buildDebriefCard(RenmaPlayerProfile profile)
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
@@ -313,57 +366,190 @@ namespace osu.Game.Practice
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 10),
-                Children = new Drawable[]
-                {
-                    PracticeText.Create("Suggested Sessions", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                }
+                Spacing = new Vector2(0, 8),
             };
 
-            var sessions = new List<(string title, string description, string filter)>
-            {
-                ("Pattern Warm-up", $"15 minutes of {topSkill} maps at a comfortable star rating.", topSkill),
-                ("Weakness Focus", $"20 minutes on {(weakSkill ?? "Streams")} maps with an emphasis on clean hits.", weakSkill ?? "Streams"),
-                ("Timing Calibration", "10 minutes on a favourite map, comparing accuracy and UR across repeated runs.", "Streams"),
-            };
+            flow.Add(PracticeText.Create("Latest Attempt Debrief", 18, PracticeTheme.TextPrimary, FontWeight.Bold));
 
-            foreach (var session in sessions)
+            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var entry);
+
+            if (insight == null || entry == null)
             {
-                var row = new Container
+                flow.Add(PracticeText.Create("Play a beatmap and Renma will analyse your accuracy, timing, misses and weak sections here.", 11, PracticeTheme.TextMuted, FontWeight.Regular));
+            }
+            else
+            {
+                flow.Add(PracticeText.Create($"{entry.Title} [{entry.DifficultyName}]", 13, PracticeTheme.TextPrimary, FontWeight.SemiBold));
+                flow.Add(PracticeText.Create(insight.Summary, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t => t.MaxWidth = 900));
+
+                var next = new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
-                    Height = 62,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Vertical,
+                    Spacing = new Vector2(0, 4),
+                    Margin = new MarginPadding { Top = 2 },
                 };
 
-                row.Add(new FillFlowContainer
+                next.Add(PracticeText.Create("Suggested action", 10, PracticeTheme.Accent, FontWeight.SemiBold));
+                next.Add(PracticeText.Create(insight.SuggestedAction, 11, PracticeTheme.TextSecondary, FontWeight.Regular));
+                flow.Add(next);
+
+                var actions = new FillFlowContainer
                 {
-                    Anchor = Anchor.CentreLeft,
-                    Origin = Anchor.CentreLeft,
                     AutoSizeAxes = Axes.Both,
-                    Direction = FillDirection.Vertical,
-                    Spacing = new Vector2(0, 3),
+                    Direction = FillDirection.Horizontal,
+                    Spacing = new Vector2(8, 0),
+                    Margin = new MarginPadding { Top = 4 },
                     Children = new Drawable[]
                     {
-                        PracticeText.Create(session.title, 13, PracticeTheme.TextPrimary, FontWeight.SemiBold),
-                        PracticeText.Create(session.description, 10, PracticeTheme.TextMuted, FontWeight.Regular),
+                        new PracticeButton("Play Again", () => playBeatmap(entry.Beatmap), 30, 10, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText),
+                        new PracticeButton("Open in Library", () => openLibraryFiltered(entry.Title), 30, 10, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover),
                     }
-                });
+                };
 
-                string filter = session.filter;
-                row.Add(new PracticeButton("Start", () => openLibraryFiltered(filter), 30, 8).With(b =>
+                flow.Add(actions);
+
+                var config = PracticeAICoach.Load(storage);
+                bool aiReady = config.Enabled && config.IsConfigured;
+
+                if (aiReady)
                 {
-                    b.Anchor = Anchor.CentreRight;
-                    b.Origin = Anchor.CentreRight;
-                }));
+                    flow.Add(new PracticeButton(aiDebriefPending ? "Renma is thinking..." : "Ask AI to explain this attempt", () =>
+                    {
+                        if (aiDebriefPending)
+                            return;
 
-                flow.Add(row);
+                        aiDebriefPending = true;
+                        Scheduler.Add(RefreshData);
+
+                        string systemPrompt = "You are Renma AI Coach. Explain the attempt debrief concisely (2-4 sentences) using only the supplied local facts. Name the weakest section, likely cause and one concrete next action.";
+                        string userPrompt = $"Map: {entry.Title} [{entry.DifficultyName}], {entry.KeyCount}K, {entry.Bpm:0} BPM.\n"
+                                            + $"Player profile: {profile.Describe()}\n"
+                                            + $"Debrief: {insight.Summary}\nSuggested action: {insight.SuggestedAction}\n"
+                                            + "Explain what went wrong and what to focus on next.";
+
+                        _ = Task.Run(async () =>
+                        {
+                            string result;
+
+                            try
+                            {
+                                result = await PracticeAICoach.AskAsync(config, systemPrompt, userPrompt);
+                            }
+                            catch (Exception ex)
+                            {
+                                result = $"AI provider unavailable: {ex.Message}";
+                            }
+
+                            try
+                            {
+                                Scheduler.Add(() =>
+                                {
+                                    aiDebriefPending = false;
+                                    aiDebriefAnswer = result;
+                                    RefreshData();
+                                });
+                            }
+                            catch
+                            {
+                                // disposed
+                            }
+                        });
+                    }, 28, 8, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover));
+                }
+
+                if (aiDebriefPending)
+                    flow.Add(PracticeText.Create("Renma AI is analysing the attempt...", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+                else if (!string.IsNullOrWhiteSpace(aiDebriefAnswer))
+                    flow.Add(PracticeText.Create(aiDebriefAnswer!, 10.5f, PracticeTheme.TextSecondary, FontWeight.Regular).With(t => t.MaxWidth = 900));
             }
 
             panel.Add(flow);
             return panel;
         }
 
-        private Drawable buildAskCoachCard()
+        private Drawable buildPracticeFoldersCard(RenmaPlayerProfile profile)
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            flow.Add(PracticeText.Create("AI Practice Folders", 18, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create("Renma can create and refresh practice collections in your Library from your MinaCalc weaknesses and play history. Your own collections are never modified.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            var renmaCollections = store.Collections.Where(c => c.Name.StartsWith("Renma", StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (renmaCollections.Count > 0)
+            {
+                var folderChips = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Full,
+                    Spacing = new Vector2(6, 6),
+                };
+
+                foreach (var collection in renmaCollections)
+                {
+                    var captured = collection;
+                    int count = store.GetCollectionEntries(captured).Count();
+                    var chip = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 8, true)
+                    {
+                        Height = 30,
+                        Width = 28 + captured.Name.Length * 6.5f,
+                        Action = () => openLibraryFiltered(captured.Name)
+                    };
+
+                    var text = PracticeText.Create($"{captured.Name} ({count})", 10, PracticeTheme.TextSecondary, FontWeight.SemiBold);
+                    text.Anchor = Anchor.Centre;
+                    text.Origin = Anchor.Centre;
+                    chip.Content.Add(text);
+                    folderChips.Add(chip);
+                }
+
+                flow.Add(folderChips);
+            }
+
+            flow.Add(new PracticeButton("Create / refresh practice folders", () =>
+            {
+                if (profile.IsRanked)
+                {
+                    foreach (var entry in store.Entries.Where(e => e.Analysis == null && !e.AnalysisUnavailable))
+                    {
+                        var captured = entry;
+                        store.RequestAnalysis(captured, _ => { });
+                    }
+                }
+
+                var created = RenmaRecommendationEngine.CreatePracticeFolders(store, profile);
+
+                folderMessage = created.Count == 0
+                    ? "No analysed maps available yet — wait for MinaCalc analysis to finish, then try again."
+                    : $"Updated {created.Count} practice folder{(created.Count == 1 ? string.Empty : "s")}: {string.Join(", ", created.Select(c => $"{c.name} ({c.count})"))}";
+
+                RefreshData();
+            }, 32, 10, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText));
+
+            if (!string.IsNullOrEmpty(folderMessage))
+                flow.Add(PracticeText.Create(folderMessage!, 10.5f, PracticeTheme.Accent, FontWeight.Regular));
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private Drawable buildAskCoachCard(RenmaPlayerProfile profile, List<RenmaRecommendation> recommendations)
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
@@ -380,21 +566,18 @@ namespace osu.Game.Practice
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
                 Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 10),
+                Spacing = new Vector2(0, 9),
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("Ask the Coach", 17, PracticeTheme.TextPrimary, FontWeight.Bold),
-                    PracticeText.Create("Ask about patterns, your recent maps or \"explain my last map\". The coach uses your local profile data only.", 10, PracticeTheme.TextMuted, FontWeight.Regular),
-                    PracticeText.Create(aiReady
-                        ? $"AI Coach ready · {config.Model} · {PracticeAICoach.NormalizeEndpoint(config.Endpoint)}"
-                        : "Local rule-based coach · Configure an AI provider in Settings → AI Coach", 10, aiReady ? PracticeTheme.Accent : PracticeTheme.TextMuted, FontWeight.Regular),
+                    PracticeText.Create("Ask Renma", 18, PracticeTheme.TextPrimary, FontWeight.Bold),
+                    PracticeText.Create("Ask for map recommendations, an explanation of your last attempt, or say \"create a jumpstream practice folder\". Renma uses your local profile, MinaCalc ratings and attempt data.", 10, PracticeTheme.TextMuted, FontWeight.Regular),
                 }
             };
 
-            var askBox = new PracticeSearchBox("Ask about a pattern or practice topic...")
+            var askBox = new PracticeSearchBox("Ask Renma... e.g. create an LN practice folder")
             {
                 RelativeSizeAxes = Axes.X,
-                Width = 0.72f,
+                Width = 0.74f,
                 Height = 40,
             };
 
@@ -415,7 +598,6 @@ namespace osu.Game.Practice
                     return;
 
                 answerFlow.Clear();
-
                 var textFlow = new OsuTextFlowContainer(t =>
                 {
                     t.Colour = PracticeTheme.TextSecondary;
@@ -433,15 +615,19 @@ namespace osu.Game.Practice
             if (!string.IsNullOrEmpty(lastAnswer))
                 setAnswer(lastAnswer);
             else
-                setAnswer(aiReady ? "Ask a question and the AI Coach will answer using your local profile and pattern data." : "Ask a question to get a local tip.");
+                setAnswer(aiReady ? "Ask a question, request map recommendations, or ask Renma to build a practice folder." : "AI provider offline — local Renma commands and deterministic recommendations still work. Configure AI in Settings → AI Coach.");
 
             void ask()
             {
                 string q = (askBox.Current.Value ?? string.Empty).Trim();
 
                 if (string.IsNullOrEmpty(q))
+                    return;
+
+                if (TryHandleLocalCommand(q, profile, out string localResult))
                 {
-                    setAnswer(localCoachAnswer(q));
+                    setAnswer(localResult);
+                    RefreshData();
                     return;
                 }
 
@@ -449,19 +635,28 @@ namespace osu.Game.Practice
 
                 if (!activeConfig.Enabled || !activeConfig.IsConfigured)
                 {
-                    setAnswer(localCoachAnswer(q));
+                    setAnswer(buildLocalFallbackAnswer(profile, recommendations));
                     return;
                 }
 
-                setAnswer("AI Coach is thinking...");
+                setAnswer("Renma AI is thinking...");
 
-                string systemPrompt = "You are the AI Coach inside mania.practice, an offline osu!mania/VSRG practice client. "
-                                      + "Answer in at most 120 words, be concrete and practical, and only use the supplied player/map statistics. "
-                                      + "Explain pattern breakdowns clearly: a run is one continuous occurrence of a pattern in consecutive rows; "
-                                      + "jumpstreams = stream + jumps, handstreams = stream + hands, isolated jumps/hands are separate chord patterns, "
-                                      + "long notes are hold notes and rice are tap notes.";
+                string systemPrompt = "You are Renma AI Coach inside Renma, an AI-led osu!mania practice platform. "
+                                      + "Use only supplied local facts and MinaCalc/LN values. Be concise (max 120 words). "
+                                      + "If the user asks to create or update a practice collection/folder, you may append one action tag in the exact form: "
+                                      + "<action>{\"type\":\"create_collection\",\"name\":\"Renma · Jumpstream Practice\",\"focus\":\"Jumpstream\"}</action> "
+                                      + "Allowed focus values: Stream, Jumpstream, Handstream, Stamina, Jackspeed, Chordjack, Technical, LN. "
+                                      + "Only create collections whose name starts with 'Renma'. Never claim to edit user-created collections.";
 
-                string userPrompt = $"Player question: {q}\n\nLocal player context:\n{buildCoachContext()}\n\nMost recent analysed map:\n{buildLatestMapContext()}";
+                var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+                string recsText = recommendations.Count > 0
+                    ? string.Join("; ", recommendations.Select(r => $"{r.Entry.Title} [{r.Entry.DifficultyName}] MSD {r.MapOverall:0.##} {r.DominantSkillset}, target {r.TargetRate:0.00}x — {r.Reason}"))
+                    : "none yet";
+
+                string userPrompt = $"Player question: {q}\n"
+                                    + $"Profile: {profile.Describe()}\nMost played: {string.Join(", ", profile.MostPlayedTypes)}\n"
+                                    + $"Recommended maps: {recsText}\n"
+                                    + (latest != null && latestEntry != null ? $"Latest attempt on {latestEntry.Title}: {latest.Summary} Suggested: {latest.SuggestedAction}\n" : string.Empty);
 
                 _ = Task.Run(async () =>
                 {
@@ -473,47 +668,45 @@ namespace osu.Game.Practice
                     }
                     catch (Exception ex)
                     {
-                        answer = localCoachAnswer(q) + $"\n\n(AI provider unavailable: {ex.Message})";
+                        answer = localFallback(profile, recommendations) + $"\n\n(AI provider unavailable: {ex.Message})";
                     }
+
+                    string cleaned = executeActionTags(answer, profile, out string? actionMessage);
+
+                    if (!string.IsNullOrEmpty(actionMessage))
+                        cleaned += $"\n\n{actionMessage}";
 
                     try
                     {
                         Scheduler.Add(() =>
                         {
                             if (IsLoaded)
-                                setAnswer(answer);
+                            {
+                                setAnswer(cleaned);
+                                RefreshData();
+                            }
                         });
                     }
                     catch
                     {
-                        // View was disposed while waiting for the AI response.
+                        // disposed
                     }
                 });
             }
 
             askBox.OnCommit += (_, _) => ask();
 
-            var askButton = new PracticeButton("Ask", ask, 40, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText)
+            var askButton = new PracticeButton("Ask Renma", ask, 40, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText)
             {
                 Anchor = Anchor.TopRight,
                 Origin = Anchor.TopRight,
             };
-            askButton.Add(PracticeText.Icon(FontAwesome.Solid.ArrowRight, 10, PracticeTheme.AccentText).With(i =>
-            {
-                i.Anchor = Anchor.CentreRight;
-                i.Origin = Anchor.CentreRight;
-                i.Margin = new MarginPadding { Right = 10 };
-            }));
 
             var inputRow = new Container
             {
                 RelativeSizeAxes = Axes.X,
                 Height = 40,
-                Children = new Drawable[]
-                {
-                    askBox,
-                    askButton,
-                }
+                Children = new Drawable[] { askBox, askButton }
             };
 
             flow.Add(inputRow);
@@ -522,104 +715,171 @@ namespace osu.Game.Practice
             return panel;
         }
 
-        private string buildCoachContext()
+        private bool TryHandleLocalCommand(string query, RenmaPlayerProfile profile, out string result)
         {
-            var scores = store.AllScores;
-            var played = store.Entries.Where(e => e.PlayCount > 0).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).Take(6).ToList();
-            var sb = new StringBuilder();
+            result = string.Empty;
+            string lower = query.ToLowerInvariant();
 
-            double avgAcc = scores.Count > 0 ? scores.Average(s => s.Accuracy) * 100 : 0;
-            sb.AppendLine($"Recorded plays: {scores.Count}; average accuracy: {PracticeTheme.Num(avgAcc, "0.00")}%.");
+            bool wantsFolder = (lower.Contains("create") || lower.Contains("make") || lower.Contains("build") || lower.Contains("new") || lower.Contains("refresh"))
+                               && (lower.Contains("folder") || lower.Contains("collection") || lower.Contains("practice pack"));
 
-            if (played.Count == 0)
-                sb.AppendLine("No played maps yet.");
-            else
+            if (wantsFolder)
             {
-                sb.AppendLine("Recent/practised maps:");
+                string? focus = detectFocus(lower);
 
-                foreach (var entry in played)
+                if (focus == null)
                 {
-                    var analysis = entry.Analysis;
-                    sb.Append($"- {entry.Title} [{entry.DifficultyName}] {entry.KeyCount}K {entry.Bpm:0} BPM, best acc {entry.BestAccuracy * 100:0.00}%");
+                    result = $"Tell me which pattern to build a folder for. Available focus skills: {string.Join(", ", RenmaRecommendationEngine.FocusSkillsets)}. Example: \"create an LN practice folder\".";
+                    return true;
+                }
 
-                    if (analysis != null)
-                    {
-                        string topPatterns = string.Join(", ", analysis.PatternScores.OrderByDescending(p => p.Value).Take(4).Select(p => $"{p.Key} {p.Value:0}%"));
-                        sb.Append($". Dominant: {analysis.DominantSkillset}; profile: {topPatterns}. Counts: rice {analysis.TapNoteCount}, jumps {analysis.JumpChordCount}, hands {analysis.HandChordCount}, holds {analysis.HoldNoteCount}, long notes {analysis.LongHoldNoteCount}, streams {analysis.StreamFamilyRunCount} runs. Tags: {string.Join(", ", analysis.PatternTags)}");
-                    }
+                var recs = RenmaRecommendationEngine.Recommend(store, profile, 8, focus);
 
-                    sb.AppendLine(".");
+                if (recs.Count == 0)
+                {
+                    result = "No analysed maps are ready yet. Give MinaCalc a moment to finish analysing the library and try again.";
+                    return true;
+                }
+
+                string name = $"Renma · {focus} Focus";
+                bool ok = store.UpsertCollection(name, recs.Select(r => r.Entry));
+                result = ok
+                    ? $"Created practice folder \"{name}\" with {recs.Count} maps: {string.Join(", ", recs.Select(r => $"{r.Entry.Title} [{r.Entry.DifficultyName}]"))}. It is now available in Library → My Collections."
+                    : "Could not save the practice folder.";
+                return true;
+            }
+
+            if (lower.Contains("recommend") || lower.Contains("what should i play") || lower.Contains("suggest"))
+            {
+                var recs = RenmaRecommendationEngine.Recommend(store, profile, 5);
+
+                if (recs.Count == 0)
+                {
+                    result = "No analysed maps yet. Open the Library and wait a moment for MinaCalc to analyse beatmaps.";
+                    return true;
+                }
+
+                result = "Suggested maps:\n" + string.Join("\n", recs.Select((r, i) => $"{i + 1}. {r.Entry.Title} [{r.Entry.DifficultyName}] — {r.Reason}"));
+                return true;
+            }
+
+            return false;
+        }
+
+        private static string? detectFocus(string lower)
+        {
+            if (lower.Contains("long note") || lower.Contains("longnote") || lower.Contains("hold") || lower.Contains(" ln") || lower.Contains("ln "))
+                return "LN";
+
+            if (lower.Contains("jumpstream") || lower.Contains("jump stream"))
+                return "Jumpstream";
+
+            if (lower.Contains("handstream") || lower.Contains("hand stream"))
+                return "Handstream";
+
+            if (lower.Contains("chordjack") || lower.Contains("chord jack"))
+                return "Chordjack";
+
+            if (lower.Contains("jack"))
+                return "Jackspeed";
+
+            if (lower.Contains("stamina") || lower.Contains("endurance"))
+                return "Stamina";
+
+            if (lower.Contains("technical") || lower.Contains("tech"))
+                return "Technical";
+
+            if (lower.Contains("stream"))
+                return "Stream";
+
+            return null;
+        }
+
+        private string buildLocalFallbackAnswer(RenmaPlayerProfile profile, List<RenmaRecommendation> recommendations)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("Renma AI provider is offline — deterministic coach answer:");
+            sb.AppendLine(profile.Describe());
+
+            if (recommendations.Count > 0)
+            {
+                sb.AppendLine("Recommended maps:");
+                foreach (var rec in recommendations.Take(3))
+                    sb.AppendLine($"- {rec.Entry.Title} [{rec.Entry.DifficultyName}]: {rec.Reason}");
+            }
+
+            sb.Append("Ask me to \"create a handstream practice folder\" or another pattern focus to build a Library collection.");
+            return sb.ToString();
+        }
+
+        private static string localFallback(RenmaPlayerProfile profile, List<RenmaRecommendation> recommendations)
+        {
+            string top = recommendations.Count > 0
+                ? $"Try {recommendations[0].Entry.Title} [{recommendations[0].Entry.DifficultyName}] ({recommendations[0].Reason})"
+                : "Open the Library and play a map to generate recommendations.";
+            return $"{profile.Describe()}\n{top}";
+        }
+
+        private string executeActionTags(string answer, RenmaPlayerProfile profile, out string? message)
+        {
+            message = null;
+
+            if (string.IsNullOrEmpty(answer))
+                return answer;
+
+            var matches = Regex.Matches(answer, "<action>(.*?)</action>", RegexOptions.Singleline);
+
+            foreach (Match match in matches)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(match.Groups[1].Value.Trim());
+                    var root = doc.RootElement;
+
+                    if (!root.TryGetProperty("type", out var type) || type.GetString() != "create_collection")
+                        continue;
+
+                    string name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? string.Empty : string.Empty;
+                    string focus = root.TryGetProperty("focus", out var focusEl) ? focusEl.GetString() ?? "Stream" : "Stream";
+
+                    if (!name.StartsWith("Renma", StringComparison.OrdinalIgnoreCase))
+                        name = "Renma · " + name;
+
+                    var recs = RenmaRecommendationEngine.Recommend(store, profile, 8, focus);
+
+                    if (recs.Count > 0 && store.UpsertCollection(name, recs.Select(r => r.Entry)))
+                        message = $"Created practice folder \"{name}\" with {recs.Count} maps. Open it from Library → My Collections.";
+                    else
+                        message = "Could not create the requested practice folder.";
+                }
+                catch
+                {
+                    // Ignore malformed action tags.
                 }
             }
 
-            return sb.ToString();
+            return Regex.Replace(answer, "<action>.*?</action>", string.Empty, RegexOptions.Singleline).Trim();
         }
 
-        private string buildLatestMapContext()
+        private static Drawable createPill(string text)
         {
-            var entry = store.Entries.Where(e => e.PlayCount > 0 && e.Analysis != null).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).FirstOrDefault()
-                        ?? store.Entries.FirstOrDefault(e => e.Analysis != null);
-
-            if (entry?.Analysis == null)
-                return "No analysed map available yet.";
-
-            var a = entry.Analysis;
-            var sb = new StringBuilder();
-            sb.AppendLine($"{entry.Title} [{entry.DifficultyName}] by {entry.Creator}, {entry.KeyCount}K, {entry.Bpm:0} BPM, {a.DominantSkillset} dominant.");
-
-            sb.AppendLine("Pattern profile: " + string.Join(", ", a.PatternScores.OrderByDescending(p => p.Value).Select(p => $"{p.Key} {p.Value:0}%")));
-            sb.AppendLine($"Counts: rice {a.TapNoteCount}; jumps {a.JumpChordCount}; hands {a.HandChordCount}; quads {a.QuadChordCount}; holds {a.HoldNoteCount}; long notes >=500ms {a.LongHoldNoteCount}; hold rows {a.HoldRowCount}.");
-            sb.AppendLine($"Runs: pure streams {a.PureStreamRunCount}; jumpstreams {a.JumpstreamRunCount}; handstreams {a.HandstreamRunCount}; isolated jump patterns {a.JumpPatternRunCount}; isolated hand patterns {a.HandPatternRunCount}; chordjacks {a.ChordjackRunCount}; trills {a.TrillRunCount}; rolls {a.RollRunCount}; jacks {a.JackRunCount}; technical {a.TechnicalRunCount}.");
-            sb.AppendLine($"Metrics: avg NPS {a.AverageNps:0.0}; peak {a.PeakNps:0.0}; sustained {a.SustainedNps:0.0}; chord ratio {a.ChordRatio * 100:0}%; LN coverage {a.LnCoverageRatio * 100:0}%; technical share {a.TechnicalRatio * 100:0}%; snap complexity {a.SnapComplexity * 100:0}%; irregular snap intervals {a.IrregularSnapRatio * 100:0}%; hybrid LN {a.HybridRatio * 100:0}%; max jack {a.MaxJackRun}.");
-            sb.AppendLine($"Tags: {string.Join(", ", a.PatternTags)}.");
-
-            return sb.ToString();
-        }
-
-        private static string localCoachAnswer(string question)
-        {
-            string q = question.ToLowerInvariant();
-
-            if (q.Contains("chordjack") || q.Contains("chord jack") || q.Contains("speedjack") || q.Contains("handjack"))
-                return "Chordjacks repeat chords rather than single notes. Light chordjacks (speedjacks) stay mostly at 2-note chords; dense chordjacks (handjacks) use 3-note chords and occasional quads. Start slow, keep your hands loose, and release every chord cleanly before the next one.";
-            if (q.Contains("dump"))
-                return "A dumpstream is a stream with less consistent structure, often used to chart vocals. Treat it as reading practice: keep the beat steady even when the note spacing feels irregular.";
-            if (q.Contains("quad"))
-                return "Quadstreams use 4-note chords inside streams. They are rare and not especially trainable; focus on reading the chord shape calmly instead of forcing speed.";
-            if (q.Contains("bracket"))
-                return "Brackets are X-like 7K patterns that challenge middle-ring finger control. Practise slowly, keep your wrists relaxed, and focus on clean alternation through the middle columns.";
-            if (q.Contains("delay"))
-                return "In 7K, Delay is essentially a stream pattern named after the lagging sound effect from BMS charts. Keep the stream even and let the hitsounds guide your timing.";
-            if (q.Contains("tech"))
-                return "Technical (Tech) charts blend streams or jumpstreams with minijacks and short trill bursts. Slow down and read the transitions between patterns carefully instead of relying on muscle memory.";
-            if (q.Contains("jack"))
-                return "Jacks repeat notes in a single lane. Short 2-3 note bursts are minijacks; 3+ repeated notes are longjacks. Keep your wrist loose, use light presses, and build speed gradually.";
-            if (q.Contains("trill"))
-                return "For trills, alternate between two lanes deliberately and listen for equal spacing. Try Two Hand Trills, One Hand Trills and Jumptrills at a comfortable BPM before speeding up.";
-            if (q.Contains("stair") || q.Contains("roll") || q.Contains("running") || q.Contains("ladder"))
-                return "Staircases, rolls and ladders move across lanes in a steady order. Focus on reading the direction early and keeping each finger's timing even through the sequence.";
-            if (q.Contains("anchor"))
-                return "Anchors keep returning to one column while other notes move around them. Stay relaxed on the anchored finger and avoid letting it tense up or drift late.";
-            if (q.Contains("vibro"))
-                return "Vibro patterns are too fast to jack cleanly. Instead of muscling through, try relaxed alternating taps and build up gradually at a comfortable BPM.";
-            if (q.Contains("stream") && !q.Contains("jump"))
-                return "Streams are continuous single-note runs with little or no chord use. Start at a BPM where every note is even, then raise it gradually while checking accuracy and UR.";
-            if (q.Contains("jump"))
-                return "Jumpstreams are streams with consistent 2-note chords (jumps). Read each chord as one motion, stay relaxed, and keep the single-note runs even between chords.";
-            if (q.Contains("hand"))
-                return "Handstreams are streams with consistent 3-note chords (hands). Keep both hands balanced and relax through the denser chord rows rather than hitting harder.";
-            if (q.Contains("long note") || q.Contains("ln") || q.Contains("noodle") || q.Contains("shield") || q.Contains("inverse"))
-                return "Long notes test release timing as well as presses. Hybrid LN mixes long notes with rice (tap) patterns; Shield and Reverse Shield stack LNs with taps, while Release LN rewards clean releases. Lift right at the end of the hold.";
-            if (q.Contains("rice"))
-                return "Rice is a term for maps that use mostly normal tap notes rather than long notes. Practise reading the taps cleanly and keep your key presses light.";
-            if (q.Contains("timing") || q.Contains("ur") || q.Contains("offset"))
-                return "Check your mean offset on the Profile and Results screens. If hits are consistently early or late, adjust audio offset in Settings; if they are scattered, slow down and practise short sections.";
-            if (q.Contains("ring") || q.Contains("finger"))
-                return "Ring and middle finger control matter most in dense 7K brackets and chordstreams. Break the chart into short sections and check whether one hand is dragging or rushing.";
-            if (string.IsNullOrEmpty(q))
-                return "Ask about a VSRG pattern or topic, such as streams, jumpstreams, handstreams, chordjacks, technical, bracket, long notes or timing.";
-
-            return "Keep sessions short and focused: choose one pattern, work on a section you can repeat cleanly, then finish with a full play and review your accuracy and UR.";
+            return new Container
+            {
+                Width = 20 + text.Length * 6.4f,
+                Height = 26,
+                Masking = true,
+                CornerRadius = 10,
+                Padding = new MarginPadding { Horizontal = 9 },
+                Children = new Drawable[]
+                {
+                    new Box { RelativeSizeAxes = Axes.Both, Colour = PracticeTheme.SurfaceRaised },
+                    PracticeText.Create(text, 10, PracticeTheme.TextSecondary, FontWeight.SemiBold).With(t =>
+                    {
+                        t.Anchor = Anchor.CentreLeft;
+                        t.Origin = Anchor.CentreLeft;
+                    }),
+                }
+            };
         }
     }
 }
