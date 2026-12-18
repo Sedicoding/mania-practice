@@ -1,0 +1,173 @@
+# mania.practice — Changelog & Agent Guide
+
+This document records everything implemented in the `mania.practice` fork of osu!lazer and gives future agents the current state, architecture, storage formats, known gaps and suggested next steps.
+
+## Project summary
+
+`mania.practice` is an offline, monochrome osu!mania practice client built on osu!lazer. It uses a dedicated root screen instead of osu!'s main menu, local-only scores/storage, a native settings UI, VSRG pattern analysis, three built-in black-and-white gameplay skins, a custom loading screen, and native Results/Profile/Guide/Coach screens.
+
+- Target: Windows desktop (`mania.Practice.Desktop`).
+- Ruleset fixed to `mania`; native mania charts and supported standard-to-mania converts are included.
+- No account, network or online services required.
+- Default skin: **Bar**. Default theme: **Monochrome**.
+
+## Build & run
+
+Use the instructions in `AGENTS.md` (local .NET 10 SDK required; `global.json` pins the SDK band):
+
+```powershell
+dotnet build mania.Practice.Desktop/mania.Practice.Desktop.csproj -c Debug
+dotnet run --project mania.Practice.Desktop
+```
+
+Storage:
+
+- Normal run: `%APPDATA%\mania.practice`
+- `--portable`: storage lives next to the executable.
+- Dev config file is `game.dev.ini`; runtime logs are under `logs/`.
+
+Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug` DLLs locked on this machine. If that happens, build to a separate `-p:BaseOutputPath=bin\<name>\` folder rather than deleting files.
+
+## Changelog (chronological highlights)
+
+### 1. Initial practice scaffold
+
+- Added dedicated practice project (`mania.Practice.Desktop`), offline API, practice storage and monochrome home screen.
+- Fixed ruleset to mania; native mania and standard-to-mania converts can play; other modes remain importable but are not shown as playable modes.
+- Local scores, local leaderboard and practice-only storage were verified.
+
+### 2. First menu shell
+
+- Added Home, Beatmap Library, Profile/Statistics, Guide, AI Coach, Settings and custom Results screens.
+- Added hotkeys and a standalone `PracticeMainScreen` root screen (no longer an overlay on `MainMenu`).
+- Disabled upstream osu! toolbar overlays/hotkeys (including Ctrl+O) while in practice screens.
+- Added `PracticeTheme` monochrome colours and reusable `Practice*` UI components.
+- Added `PracticePlayer` (extends `SoloPlayer`) returning `PracticeResultsScreen`.
+
+### 3. VSRG pattern detection & profile/coach
+
+- Added `VSRGPatternClassifier` (in `osu.Game/Practice/VSRGPatternClassifier.cs`):
+  - Detects **Jumpstreams, Streams, Handstreams, Jacks, Chordjacks, Technical, Bracket, Long Notes** from playable mania hit objects/columns.
+  - Computes subtype tags such as Speedjack, Handjack, Dense/Light Jumpstream, Dense/Light Handstream, Quadstream, Minijack, Long Jack, Trills, Staircase, Dumpstream, Hybrid LN, Delay, Tech.
+  - Uses `IHasColumn` / `IHasDuration`; no persistence cache yet.
+- Library sidebar has **VSRG Patterns** filters and preloads analyses for the first 64 entries; counts refresh after analysis.
+- Profile **Pattern Performance** is weighted from local scores and detected pattern shares.
+- Results **Pattern Profile** runs detection on the played beatmap.
+- AI Coach uses real pattern/score data and includes local rule-based answers for VSRG terms.
+- Guide contains expanded VSRG Profiles Wiki / osu!mania Pattern Repository terminology for 4K and 7K patterns, plus **original procedurally generated monochrome lane diagrams** (`PracticePatternDiagram`) — no reference images are reused in the app.
+
+### 4. Native settings
+
+`Settings` now contains:
+
+- **Appearance** — background dim, blur, hit lighting.
+- **Theme** — Accent/Text/Background colour pickers (swatches + `#RRGGBB` hex input), presets (Monochrome, Crimson, Ember, Ocean, Violet, Forest, Paper, White & Red), reset. Persisted in `practice-theme.ini`.
+- **Graphics** — frame limiter, threading mode, screen mode, renderer (restart note), Show FPS, UI scale, screen scaling, minimise on focus loss, bound to `FrameworkConfigManager`/`OsuConfigManager`.
+- **Skins** — Owl / Bar / Circle gameplay skins with preview cards. Persisted in `practice-skin.ini`.
+- **osu!mania** — scroll speed, scroll direction, timing-based note colouring, touch overlay, mobile layout. Mania config is accessed through reflection because `osu.Game` cannot reference the mania ruleset assembly.
+- **Key Binds** — 4K–10K selection, click-to-rebind key capture overlay (Escape cancels), duplicate-key clearing, reset to defaults; stored in Realm `RealmKeyBinding` rows.
+- **Gameplay** — storyboard/video, beatmap skins/hitsounds, key overlay, first-object visibility, etc.
+- **Audio** — menu music, hitsound/inactive volume, audio offset, auto-calibrate offset toggle + status + reset samples.
+- **Library & Data** — converted beatmaps, star min/max, open library, reload data.
+- **About** — version/offline info. (The old “Open full osu! settings” wrapper button was removed.)
+
+### 5. Automatic offset calibration
+
+- Added `PracticeAutoOffset` (`osu.Game/Practice/PracticeAutoOffset.cs`).
+- Collects timing samples from completed Results screens when a score has at least 20 hit events.
+- Needs **3 plays**; keeps up to 8 samples in `practice-offset-samples.txt`.
+- Applies UR damping (same exponential concept as osu!'s local offset control), ignores <0.5 ms delta, clamps each adjustment to ±15 ms, updates `OsuSetting.AudioOffset` (1 ms precision) and resets samples after applying.
+- Results shows an **Offset Calibration** card; Settings → Audio shows status and Reset.
+- Enabled by default (`OsuSetting.AutomaticallyAdjustBeatmapOffset` default changed to `true`; migration file `practice-auto-offset.flag` enables it once for existing profiles).
+
+### 6. Beatmap library polish
+
+- Library layout has a fixed top control shelf (search, keymode, filter chips, sort) and a separately clipped scroll region below so rows never overlap controls.
+- Compact rows **no longer show side thumbnails**; text uses the freed space, row height reduced, list column narrowed (~32%) and detail column widened (~68%).
+- Selected beatmap top header is a **wide rounded cover banner** using the actual beatmap background image with a dark scrim, title, artist, keymode/stars pills, favourite button and Play button.
+- Note Density graph uses **112 bins** for thinner columns.
+- Sidebar counts fixed (previous hitbox width bug in `PracticeSidebarButton`).
+- Imported maps refresh storage on Library navigation; analyses preload in background.
+
+### 7. Images / beatmap artwork
+
+- `PracticeAlbumArt` (used by Profile Recent Focus and fallback cases) and `PracticeBeatmapBackgroundSprite` load beatmap backgrounds asynchronously via `DelayedLoadWrapper`.
+- Important fix: detached `BeatmapInfo` objects can have no `BeatmapSet.Files`; loading now calls `beatmaps.GetWorkingBeatmap(beatmapInfo, refetch: true)` and prefers the **full** `GetBackground()` texture over the tightly cropped panel texture. Placeholder artwork remains behind the image as fallback.
+- Verified with test archives plus user archives in `Downloads` (e.g. `ONE'S AGAIN (Cut Ver.)` `raw.jpg`).
+
+### 8. VSRG visual polish & custom loading screen
+
+- Added `PracticePlayerLoader : PlayerLoader` (`osu.Game/Practice/PracticePlayerLoader.cs`):
+  - Replaces osu! loader visuals with a minimalist dark overlay; no osu! logo and no top toolbar (`HideOverlaysOnEnter = true`, footer set to `None`, `LogoArriving` hides logo, base metadata/side content hidden).
+  - Shows beatmap cover, title, artist, keymode/stars/difficulty pills, mapper/source.
+  - Keeps working Visual/Audio/Input quick settings (background dim/blur, storyboard, beatmap skins/colours, combo colour normalisation, beatmap hitsounds, hitsound volume, audio offset, disable clicks during gameplay) and current skin name, all bound to real config.
+  - Monochrome Back button exits the loader.
+- `PracticeMainScreen` now pushes `PracticePlayerLoader`.
+
+### 9. Gameplay skins
+
+- Added `PracticeSkinState` (`osu.Game/Practice/PracticeSkinState.cs`): enum `Owl`, `Bar`, `Circle`; persisted in `practice-skin.ini`; default **Bar**.
+- Added `PracticeManiaPieces.cs` in `osu.Game.Rulesets.Mania/Objects/Drawables/`:
+  - `PracticeManiaNotePiece` — black/white note visuals (hold heads/tails included): Bar = clean horizontal bar; Circle = white circle; Owl = white rounded body with two black eye dots.
+  - `PracticeManiaHoldBodyPiece` — matching minimalist hold body stripe.
+- Modified `DrawableNote` and `DrawableHoldNote` to use practice pieces instead of `SkinnableDrawable`.
+- `Column` forces `AccentColour = White` so Argon column backgrounds/hit targets/explosions become monochrome dark/white.
+- `DefaultManiaJudgementPiece` forces white judgement text.
+- Settings → Skins has custom monochrome preview cards.
+
+### 10. Architecture & navigation
+
+- `PracticeGame` loader now loads `PracticeMainScreen` (a real `OsuScreen`), not `MainMenu`.
+- `PracticeMenu` (inside `PracticeMainScreen`) owns navigation and hotkeys. `MainMenu` practice-overlay integration was removed.
+- Hotkeys (when not typing in a textbox): `H` Home, `L` Library, `P` Profile, `G` Guide, `C` Coach, `O` Settings, `Esc` back to Home from non-Home pages. Results screen supports the same plus `R` retry.
+- Explicit **Main Menu** sidebar button and **Home** top-nav button added. Results **Return to Menu** uses `OsuGame.PerformFromScreen` targeting `PracticeMainScreen`.
+- `OsuGame` changes for fixed ruleset: blocks global actions outside volume controls on practice screens, updates `AttemptExit` to target `PracticeMainScreen`, hides dev build banner in fixed-ruleset mode, skips `SupporterDisplay` on the fixed-ruleset menu.
+- `PracticeMainScreen.OnResuming` refreshes data and navigates Home.
+- Sidebar pages are created fresh on each navigation (fixed an `ObjectDisposedException` caused by reusing cached views after `Clear()`).
+- Input `overlayLayer` in Library starts hidden (`Alpha = 0`) and is only shown for the new-collection dialog.
+
+## Key files
+
+| Area | Files |
+|------|-------|
+| Root screen & game | `osu.Game/Practice/PracticeGame.cs`, `PracticeMainScreen.cs`, `PracticeMenu.cs`, `PracticePlayer.cs` |
+| Theme & shared UI | `PracticeTheme.cs`, `PracticeComponents.cs`, `PracticePatternDiagram.cs` |
+| Data / analysis | `PracticeDataStore.cs`, `VSRGPatternClassifier.cs`, `PracticeAutoOffset.cs` |
+| Views | `PracticeHomeView.cs`, `PracticeLibraryView.cs`, `PracticeStatisticsView.cs`, `PracticeGuideView.cs`, `PracticeCoachView.cs`, `PracticeSettingsView.cs`, `PracticeResultsScreen.cs` |
+| Loader | `PracticePlayerLoader.cs` |
+| Skins | `PracticeSkinState.cs`, `osu.Game.Rulesets.Mania/Objects/Drawables/PracticeManiaPieces.cs`, modified `DrawableNote.cs`, `DrawableHoldNote.cs`, `Column.cs`, `DefaultManiaJudgementPiece.cs` |
+| Upstream tweaks | `osu.Game/OsuGame.cs`, `osu.Game/Screens/Menu/MainMenu.cs`, `osu.Game/Configuration/OsuConfigManager.cs` |
+
+## Local data files (practice storage)
+
+- `practice-theme.ini` — `background=#RRGGBB`, `accent=#RRGGBB`, `text=#RRGGBB`
+- `practice-skin.ini` — `Owl`, `Bar` or `Circle`
+- `practice-offset-samples.txt` — `ticks|offsetMs|ur` lines
+- `practice-auto-offset.flag` — one-time migration marker enabling auto offset
+
+## Known limitations / next steps for agents
+
+1. **Gameplay HUD / pause / fail overlay are still upstream osu! UI.** The custom loader is native, but failing shows the yellow/red osu! fail overlay, and in-game HUD/pause visuals/combo counter are still osu!-styled. Replacing them with minimalist monochrome versions is a natural next step.
+2. **Gameplay skins cover notes/playfield/judgement text only.** Column hit-target/key-area insets and any remaining upstream HUD elements should be audited in Bar/Owl/Circle.
+3. **Pattern detection is heuristic.** It is local and non-persistent (version constant `MapAnalysis.CurrentVersion = 2`). Accuracy per pattern is not real per-hit accuracy; Profile pattern performance is a weighted estimate from local scores, and Results shows pattern composition. A persistent versioned analysis cache and richer per-hit timing/pattern attribution are future work.
+4. **Auto offset needs live HitEvents.** Persisted Realm scores ignore `HitEvents`, so calibration only collects samples on the live Results pass. If Results is skipped, no sample is collected.
+5. **Guide content can be expanded further.** The user mentioned providing more detailed source material later. Do not reuse copyrighted/reference images directly; `PracticePatternDiagram` is the approved original illustration approach. The VSRG Profiles PDF and Pattern Repository image the user supplied are reference material only and are not stored in the repository.
+6. **Mania settings access uses reflection** to avoid adding a circular project reference from `osu.Game` to `osu.Game.Rulesets.Mania`. Re-verify setting/enum names if updating osu!lazer.
+7. **Key capture is single-key** (no multi-key combinations/modifiers); Reset restores defaults from `maniaRuleset.GetDefaultKeyBindings`.
+8. **Stale processes can lock `bin/Debug`.** Build to another output path if needed. Test scripts/screenshots used `--portable` or normal AppData storage.
+9. **No automated tests yet** for the practice screens/classifier. Manual smoke checklist: launch → Home → Library (search/filter/scroll/hero image/select) → Settings (Theme/Graphics/Skins/Mania/Key Binds) → play a map (custom loader → notes render in chosen skin) → Results (tabs, retry, Return to Menu) → Profile/Guide/Coach.
+10. **Hotkeys are intentionally suppressed while a textbox is focused** so typing `o`, `p`, etc. in search/hex fields works normally.
+11. **Default storage is AppData**, separate from the portable build folder used during testing; user-imported maps live in that storage's `files` directory.
+12. **Standard-to-mania converts** are included as playable entries; key mode shown comes from the beatmap difficulty circle size.
+
+## Verification snapshot
+
+- Builds with 0 errors against the pinned .NET 10 SDK.
+- Verified: Home and navigation hotkeys; Ctrl+O blocked; Library search/filter/scroll/hero image/row layout; beatmap images including user `ONE'S AGAIN (Cut Ver.)`; Profile opens; Guide diagrams; Settings Mania/Key Binds/rebind to Q; Theme swatches/rebuild; Graphics section; custom loader; Bar and Owl gameplay skin visuals; auto offset migration enabled existing profile.
+
+## Previous commits
+
+- `b35f3ee` — initial practice client scaffold.
+- `6f7e3ed` — first full monochrome menu shell and results dashboard.
+- `0e2ab03` — refinement pass (removed placeholder estimates, preserved archives).
+- `5e049ba` — UI polish, VSRG analysis, native settings, skins, custom loader, auto offset, image fixes (current baseline).
