@@ -662,92 +662,20 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 14),
             };
 
-            var cards = new Container
+            flow.Add(createCard("osu! skins", "Renma uses your selected osu! skin for gameplay with its original colors. Pick any skin installed in osu! (Argon, Classic, Triangles or imported legacy .osk skins). Drag an .osk file onto the window to import it. Changes apply the next time you start a map.", buildOsuSkinList()));
+
+            string currentName = "osu! skin";
+
+            try
             {
-                RelativeSizeAxes = Axes.X,
-                Height = 3 * 228 - 14,
-            };
-
-            var skins = new (PracticeGameplaySkin style, string name, string description)[]
-            {
-                (PracticeGameplaySkin.Owl, "Owl", "Rounded notes with owl-eye dots. Distinct shape for clear reading in dense charts."),
-                (PracticeGameplaySkin.Bar, "Bar", "Clean horizontal bars. Maximum lane coverage and the simplest reading experience."),
-                (PracticeGameplaySkin.Circle, "Circle", "Large white circles with outlined circular receptors and slim hold bodies on a black playfield."),
-                (PracticeGameplaySkin.Arrow, "Arrow", "Green arrow notes and outlined arrow receptors. Four-key uses left, down, up and right arrows."),
-                (PracticeGameplaySkin.Osu, "osu! skin", "Use the currently selected osu! skin (Argon, Classic, Triangles or an imported legacy skin) for gameplay."),
-            };
-
-            for (int i = 0; i < skins.Length; i++)
-            {
-                var skin = skins[i];
-                bool selected = PracticeSkinState.Current == skin.style;
-                int column = i % 2;
-                int row = i / 2;
-
-                var card = new PracticeHoverContainer(
-                    PracticeTheme.SurfaceRaised,
-                    PracticeTheme.SurfaceHover,
-                    10,
-                    border: false)
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    RelativePositionAxes = Axes.X,
-                    RelativeSizeAxes = Axes.X,
-                    Position = new Vector2(column * 0.51f, row * 228f),
-                    Width = 0.49f,
-                    Height = 214,
-                    Action = () =>
-                    {
-                        PracticeSkinState.SetStyle(skin.style, storage);
-                        buildContent();
-                    },
-                };
-
-                card.BorderThickness = 1;
-                card.BorderColour = selected ? PracticeTheme.Accent : PracticeTheme.Border;
-
-                var preview = new PracticeSkinPreview(skin.style)
-                {
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Position = new Vector2(0, 14),
-                };
-
-                card.Content.Add(preview);
-
-                card.Content.Add(new FillFlowContainer
-                {
-                    Anchor = Anchor.BottomCentre,
-                    Origin = Anchor.BottomCentre,
-                    RelativeSizeAxes = Axes.X,
-                    Width = 0.9f,
-                    AutoSizeAxes = Axes.Y,
-                    Direction = FillDirection.Vertical,
-                    Spacing = new Vector2(0, 4),
-                    Margin = new MarginPadding { Bottom = 12 },
-                    Children = new Drawable[]
-                    {
-                        PracticeText.Create(selected ? $"{skin.name}  ✓" : skin.name, 14, PracticeTheme.TextPrimary, FontWeight.Bold).With(t =>
-                        {
-                            t.Anchor = Anchor.TopCentre;
-                            t.Origin = Anchor.TopCentre;
-                        }),
-                        PracticeText.Create(skin.description, 10, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
-                        {
-                            t.Anchor = Anchor.TopCentre;
-                            t.Origin = Anchor.TopCentre;
-                            t.RelativeSizeAxes = Axes.X;
-                            t.Width = 1;
-                        }),
-                    }
-                });
-
-                cards.Add(card);
+                currentName = skins.CurrentSkinInfo.Value.PerformRead(skin => skin.Name);
             }
-            flow.Add(createCard("Gameplay skins", "Choose the mania skin used during gameplay. Circle and Arrow match the references. Applies on next start.", cards));
-            flow.Add(createCard("Current skin", $"Selected skin: {PracticeSkinState.DisplayName(PracticeSkinState.Current)}. Owl and Bar use rounded monochrome bars; Circle uses large white circular notes; Arrow uses green arrow notes with outlined arrow receptors; osu! skin uses the selected osu! skin.", Array.Empty<Drawable>()));
-            flow.Add(createCard("osu! skins", "Pick any skin installed in osu! (Argon, Classic, Triangles or imported .osk skins). Drag an .osk file onto the window to import it. Choosing a skin here switches gameplay to it.", buildOsuSkinList()));
+            catch
+            {
+                // ignore unavailable skin metadata
+            }
+
+            flow.Add(createCard("Current skin", $"Active osu! skin: {currentName}. Custom gameplay skins from earlier Renma versions have been removed; all mania visuals now come directly from your osu! skin.", Array.Empty<Drawable>()));
 
             return flow;
         }
@@ -778,7 +706,7 @@ namespace osu.Game.Practice
             {
                 var captured = skin;
                 string name = captured.PerformRead(s => s.Name);
-                bool selected = captured.ID == currentId && PracticeSkinState.Current == PracticeGameplaySkin.Osu;
+                bool selected = captured.ID == currentId;
 
                 var text = PracticeText.Create((selected ? "✓ " : string.Empty) + name, 11, selected ? PracticeTheme.AccentText : PracticeTheme.TextSecondary, FontWeight.SemiBold);
                 var chip = new PracticeHoverContainer(selected ? PracticeTheme.Accent : PracticeTheme.SurfaceRaised, selected ? PracticeTheme.Accent : PracticeTheme.SurfaceHover, 8, true)
@@ -796,7 +724,6 @@ namespace osu.Game.Practice
                             // Ignore skins that are no longer available.
                         }
 
-                        PracticeSkinState.SetStyle(PracticeGameplaySkin.Osu, storage);
                         buildContent();
                     }
                 };
@@ -2065,299 +1992,6 @@ namespace osu.Game.Practice
             Nub.AccentColour = PracticeTheme.Accent;
             Nub.GlowingAccentColour = PracticeTheme.Accent;
             Nub.GlowColour = PracticeTheme.TextSecondary;
-        }
-    }
-
-    internal partial class PracticeSkinPreview : CompositeDrawable
-    {
-        public PracticeSkinPreview(PracticeGameplaySkin style)
-        {
-            Size = new Vector2(170, 118);
-            Masking = true;
-            CornerRadius = 8;
-            BorderThickness = 1;
-            BorderColour = PracticeTheme.BorderSoft;
-
-            bool referenceSkin = style is PracticeGameplaySkin.Circle or PracticeGameplaySkin.Arrow;
-
-            AddInternal(new Box
-            {
-                RelativeSizeAxes = Axes.Both,
-                Colour = referenceSkin ? Color4.Black : new Color4(16, 16, 18, 255),
-            });
-
-            float laneWidth = Size.X / 4;
-            float laneCentreX(int lane) => (lane + 0.5f) * laneWidth;
-
-            if (!referenceSkin)
-            {
-                for (int i = 1; i < 4; i++)
-                {
-                    AddInternal(new Box
-                    {
-                        Position = new Vector2(i * laneWidth, 0),
-                        Size = new Vector2(1, Size.Y),
-                        Colour = new Color4(42, 42, 46, 255),
-                    });
-                }
-
-                // Judgement line.
-                AddInternal(new Box
-                {
-                    Position = new Vector2(0, 94),
-                    Size = new Vector2(Size.X, 2),
-                    Colour = new Color4(225, 225, 230, 255),
-                });
-            }
-
-            switch (style)
-            {
-                case PracticeGameplaySkin.Circle:
-                    drawCircleSkin(laneCentreX, laneWidth);
-                    break;
-
-                case PracticeGameplaySkin.Arrow:
-                    drawArrowSkin(laneCentreX, laneWidth);
-                    break;
-
-                case PracticeGameplaySkin.Bar:
-                case PracticeGameplaySkin.Owl:
-                    drawLegacyPreviewNotes(style, laneWidth);
-                    break;
-
-                case PracticeGameplaySkin.Osu:
-                    drawLegacyPreviewNotes(PracticeGameplaySkin.Bar, laneWidth);
-                    break;
-            }
-        }
-
-        private const float preview_note_size = 34;
-        private const float preview_receptor_y = 80;
-
-        private void drawCircleSkin(Func<int, float> laneCentreX, float laneWidth)
-        {
-            // Hold body in the rightmost lane.
-            AddInternal(new Container
-            {
-                Position = new Vector2(laneCentreX(3) - 4.5f, 0),
-                Size = new Vector2(9, 94),
-                Masking = true,
-                CornerRadius = 2,
-                BorderThickness = 2,
-                BorderColour = new Color4(140, 140, 140, 255),
-                Child = new Box
-                {
-                    RelativeSizeAxes = Axes.Both,
-                    Colour = Color4.White,
-                }
-            });
-
-            // Circular receptors, with the first two pressed to match the reference look.
-            for (int lane = 0; lane < 4; lane++)
-            {
-                bool pressed = lane < 2;
-
-                AddInternal(new CircularContainer
-                {
-                    Position = new Vector2(laneCentreX(lane) - preview_note_size / 2, preview_receptor_y),
-                    Size = new Vector2(preview_note_size),
-                    Masking = true,
-                    BorderThickness = 2,
-                    BorderColour = pressed ? Color4.White : new Color4(189, 189, 189, 255),
-                    Child = new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = pressed ? new Color4(134, 134, 134, 255) : Color4.Black,
-                    }
-                });
-            }
-
-            (int lane, float y)[] notes =
-            {
-                (1, 8),
-                (2, 34),
-                (0, 58),
-                (3, 62),
-            };
-
-            foreach (var note in notes)
-            {
-                AddInternal(new CircularContainer
-                {
-                    Position = new Vector2(laneCentreX(note.lane) - preview_note_size / 2, note.y),
-                    Size = new Vector2(preview_note_size),
-                    Masking = true,
-                    Child = new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = Color4.White,
-                    }
-                });
-            }
-        }
-
-        private void drawArrowSkin(Func<int, float> laneCentreX, float laneWidth)
-        {
-            float[] rotations = { 270, 180, 0, 90 };
-
-            // Outlined arrow receptors.
-            for (int lane = 0; lane < 4; lane++)
-            {
-                AddPreviewArrow(laneCentreX(lane), preview_receptor_y + preview_note_size / 2, preview_note_size, rotations[lane],
-                    new Color4(189, 189, 189, 255), Color4.Black, false);
-            }
-
-            (int lane, float y)[] notes =
-            {
-                (1, 8),
-                (2, 30),
-                (3, 12),
-                (0, 56),
-            };
-
-            foreach (var note in notes)
-            {
-                AddPreviewArrow(laneCentreX(note.lane), note.y + preview_note_size / 2, preview_note_size, rotations[note.lane],
-                    new Color4(108, 163, 91, 255), new Color4(93, 140, 78, 255), true);
-            }
-        }
-
-        private void AddPreviewArrow(float centreX, float centreY, float size, float rotation, Color4 borderColour, Color4 fillColour, bool showHole)
-        {
-            var arrow = new Container
-            {
-                Anchor = Anchor.TopLeft,
-                Origin = Anchor.Centre,
-                Position = new Vector2(centreX, centreY),
-                Size = new Vector2(size),
-                Rotation = rotation,
-            };
-
-            arrow.Add(new Triangle
-            {
-                Size = new Vector2(size, size * 0.60f),
-                Anchor = Anchor.TopCentre,
-                Origin = Anchor.TopCentre,
-                Colour = borderColour,
-            });
-
-            arrow.Add(new Container
-            {
-                Anchor = Anchor.TopCentre,
-                Origin = Anchor.TopCentre,
-                Y = size * 0.52f,
-                Width = size * 0.42f,
-                Height = size * 0.46f,
-                CornerRadius = size * 0.05f,
-                Masking = true,
-                Child = new Box
-                {
-                    RelativeSizeAxes = Axes.Both,
-                    Colour = borderColour,
-                }
-            });
-
-            arrow.Add(new Triangle
-            {
-                Size = new Vector2(size * 0.70f, size * 0.42f),
-                Anchor = Anchor.TopCentre,
-                Origin = Anchor.TopCentre,
-                Y = size * 0.10f,
-                Colour = fillColour,
-            });
-
-            arrow.Add(new Container
-            {
-                Anchor = Anchor.TopCentre,
-                Origin = Anchor.TopCentre,
-                Y = size * 0.50f,
-                Width = size * 0.30f,
-                Height = size * 0.40f,
-                CornerRadius = size * 0.02f,
-                Masking = true,
-                Child = new Box
-                {
-                    RelativeSizeAxes = Axes.Both,
-                    Colour = fillColour,
-                }
-            });
-
-            if (showHole)
-            {
-                arrow.Add(new Box
-                {
-                    Size = new Vector2(size * 0.15f),
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Position = new Vector2(0, size * 0.50f),
-                    Colour = Color4.Black,
-                });
-            }
-
-            AddInternal(arrow);
-        }
-
-        private void drawLegacyPreviewNotes(PracticeGameplaySkin style, float laneWidth)
-        {
-            (int lane, float y)[] notes =
-            {
-                (1, 12),
-                (2, 40),
-                (0, 64),
-                (3, 28),
-            };
-
-            foreach (var note in notes)
-            {
-                float x = note.lane * laneWidth;
-
-                if (style == PracticeGameplaySkin.Bar)
-                {
-                    AddInternal(new Container
-                    {
-                        Position = new Vector2(x + 5, note.y),
-                        Size = new Vector2(laneWidth - 10, 10),
-                        Masking = true,
-                        CornerRadius = 3,
-                        Child = new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = Color4.White,
-                        }
-                    });
-                }
-                else
-                {
-                    var owl = new Container
-                    {
-                        Position = new Vector2(x + 5, note.y),
-                        Size = new Vector2(laneWidth - 10, 12),
-                        Masking = true,
-                        CornerRadius = 6,
-                        Child = new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = Color4.White,
-                        }
-                    };
-
-                    owl.Add(new FillFlowContainer
-                    {
-                        Anchor = Anchor.Centre,
-                        Origin = Anchor.Centre,
-                        AutoSizeAxes = Axes.Both,
-                        Direction = FillDirection.Horizontal,
-                        Spacing = new Vector2(4, 0),
-                        Children = new Drawable[]
-                        {
-                            new Circle { Size = new Vector2(3, 3), Colour = Color4.Black },
-                            new Circle { Size = new Vector2(3, 3), Colour = Color4.Black },
-                        }
-                    });
-
-                    AddInternal(owl);
-                }
-            }
         }
     }
 

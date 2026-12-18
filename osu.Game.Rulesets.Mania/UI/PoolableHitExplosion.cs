@@ -6,7 +6,6 @@
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Pooling;
-using osu.Game.Practice;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Skinning;
 
@@ -19,7 +18,6 @@ namespace osu.Game.Rulesets.Mania.UI
         public JudgementResult Result { get; private set; }
 
         private SkinnableDrawable skinnableExplosion;
-        private Drawable explosion;
 
         public PoolableHitExplosion()
         {
@@ -29,21 +27,10 @@ namespace osu.Game.Rulesets.Mania.UI
         [BackgroundDependencyLoader]
         private void load()
         {
-            if (PracticeSkinState.UsesPracticeVisuals)
+            InternalChild = skinnableExplosion = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.HitExplosion), _ => new DefaultHitExplosion())
             {
-                // Built-in practice skins are self-contained: never overlay a custom osu! skin's explosions.
-                InternalChild = explosion = new DefaultHitExplosion
-                {
-                    RelativeSizeAxes = Axes.Both
-                };
-            }
-            else
-            {
-                InternalChild = skinnableExplosion = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.HitExplosion), _ => new DefaultHitExplosion())
-                {
-                    RelativeSizeAxes = Axes.Both
-                };
-            }
+                RelativeSizeAxes = Axes.Both
+            };
         }
 
         public void Apply(JudgementResult result)
@@ -57,7 +44,7 @@ namespace osu.Game.Rulesets.Mania.UI
 
             LifetimeStart = Time.Current;
 
-            ((skinnableExplosion?.Drawable ?? explosion) as IHitExplosion)?.Animate(Result);
+            (skinnableExplosion?.Drawable as IHitExplosion)?.Animate(Result);
 
             this.Delay(DURATION).Then().Expire();
         }

@@ -175,6 +175,12 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - **AI across Profile/Statistics and Settings**: every Profile tab now includes a Renma AI card (MinaCalc profile summary, latest attempt debrief, AI tab analysis, AI folder creation). Every Settings section includes a Renma AI Settings Advisor that reviews settings against profile/timing data and can apply safe setting changes via structured AI actions; AI Coach provider config stays OpenRouter-compatible.
 - Added `RenmaBrain.cs` (player profile, recommendation engine, practice folders, attempt/section analyzer).
 
+## Removed custom gameplay skins — osu! skins with original colors
+
+- Removed all built-in Renma gameplay skins (Owl, Bar, Circle, Arrow) and their Settings cards/preview. Gameplay now always uses the player's selected osu! skin (Argon, Classic, Triangles or imported legacy `.osk` skins) with its original colors and components.
+- Restored upstream mania skinning: notes, holds, column backgrounds/key areas, hit targets, stage background/foreground, hit explosions, bar lines, judgement pieces and accent colour (`ColumnBackgroundColour` from skin config, defaulting to black) all come from the active osu! skin again. Deleted `PracticeManiaPieces.cs` and `PracticeManiaPlayfieldPieces.cs`, removed practice guards from Argon/Legacy mania transformers.
+- Simplified `PracticeSkinState` to osu! skin mode; Chart Preview returned to the generic chord-coloured preview.
+
 ## Key files
 
 | Area | Files |

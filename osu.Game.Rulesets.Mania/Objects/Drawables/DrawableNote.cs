@@ -11,11 +11,8 @@ using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Game.Beatmaps;
 using osu.Game.Graphics;
-using osu.Game.Practice;
-using osu.Game.Rulesets.Mania.Beatmaps;
 using osu.Game.Rulesets.Mania.Configuration;
 using osu.Game.Rulesets.Mania.Skinning.Default;
-using osu.Game.Rulesets.Mania.UI;
 using osu.Game.Rulesets.Scoring;
 using osu.Game.Rulesets.UI.Scrolling;
 using osu.Game.Screens.Edit;
@@ -34,12 +31,6 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
 
         [Resolved(canBeNull: true)]
         private IBeatmap beatmap { get; set; }
-
-        [Resolved(canBeNull: true)]
-        private Column column { get; set; }
-
-        [Resolved(canBeNull: true)]
-        private StageDefinition stageDefinition { get; set; }
 
         private readonly Bindable<bool> configTimingBasedNoteColouring = new Bindable<bool>();
 
@@ -63,15 +54,11 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
         {
             rulesetConfig?.BindWith(ManiaRulesetSetting.TimingBasedNoteColouring, configTimingBasedNoteColouring);
 
-            float arrowRotation = 0;
-
-            if (column != null && stageDefinition != null)
-                arrowRotation = PracticeManiaVisuals.ArrowRotation(column.Index % stageDefinition.Columns, stageDefinition.Columns);
-
-            if (PracticeSkinState.UsesPracticeVisuals)
-                AddInternal(headPiece = new PracticeManiaNotePiece(PracticeSkinState.Current, Component, arrowRotation));
-            else
-                AddInternal(headPiece = new SkinnableDrawable(new ManiaSkinComponentLookup(Component), _ => new DefaultNotePiece()));
+            AddInternal(headPiece = new SkinnableDrawable(new ManiaSkinComponentLookup(Component), _ => new DefaultNotePiece())
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y
+            });
         }
 
         protected override void LoadComplete()

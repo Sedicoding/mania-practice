@@ -11,7 +11,6 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Game.Audio;
-using osu.Game.Practice;
 using osu.Game.Rulesets.Judgements;
 using osu.Game.Rulesets.Mania.Judgements;
 using osu.Game.Rulesets.Mania.Skinning.Default;
@@ -67,7 +66,7 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
         /// </summary>
         private Container maskingContainer;
 
-        private Drawable bodyPiece;
+        private SkinnableDrawable bodyPiece;
 
         public DrawableHoldNote()
             : this(null)
@@ -104,9 +103,13 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
                     }
                 },
                 bodyContainer = new Container<DrawableHoldNoteBody> { RelativeSizeAxes = Axes.Both },
-                bodyPiece = PracticeSkinState.UsesPracticeVisuals
-                    ? new PracticeManiaHoldBodyPiece(PracticeSkinState.Current)
-                    : new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.HoldNoteBody), _ => new DefaultBodyPiece()),
+                bodyPiece = new SkinnableDrawable(new ManiaSkinComponentLookup(ManiaSkinComponents.HoldNoteBody), _ => new DefaultBodyPiece
+                {
+                    RelativeSizeAxes = Axes.Both,
+                })
+                {
+                    RelativeSizeAxes = Axes.X
+                },
                 tailContainer = new Container<DrawableHoldNoteTail> { RelativeSizeAxes = Axes.Both },
                 slidingSample = new PausableSkinnableSound
                 {
@@ -212,7 +215,7 @@ namespace osu.Game.Rulesets.Mania.Objects.Drawables
             // (see `LegacyBodyPiece` and related machinations with `lightContainer` being added at column level)
             isHolding.Value = Result.IsHolding(Time.Current);
             missingStartTime.Value = null;
-            (bodyPiece as IHoldNoteBody)?.Recycle();
+            (bodyPiece.Drawable as IHoldNoteBody)?.Recycle();
         }
 
         protected override void Update()

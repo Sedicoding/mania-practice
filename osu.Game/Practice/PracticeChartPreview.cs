@@ -5,7 +5,6 @@ using osu.Framework.Allocation;
 using osu.Framework.Audio;
 using osu.Framework.Audio.Track;
 using osu.Framework.Bindables;
-using osu.Framework.Extensions.Color4Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
@@ -35,21 +34,13 @@ namespace osu.Game.Practice
         private const int head_pool_size = 140;
         private const int body_pool_size = 80;
 
-        private static readonly Color4 arrow_border = new Color4(108, 163, 91, 255);
-        private static readonly Color4 arrow_fill = new Color4(93, 140, 78, 255);
-        private static readonly Color4 receptor_colour = new Color4(189, 189, 189, 255);
-        private static readonly Color4 hold_body_border = new Color4(140, 140, 140, 255);
-
         private readonly PracticeMapEntry entry;
         private readonly int keyCount;
-        private readonly PracticeGameplaySkin previewSkin;
 
         private readonly List<ChartNote> notes = new List<ChartNote>();
         private readonly List<PracticeChartSection> sections = new List<PracticeChartSection>();
         private readonly List<PoolTile> headPool = new List<PoolTile>();
         private readonly List<PoolTile> bodyPool = new List<PoolTile>();
-        private readonly List<PreviewArrow> arrowPool = new List<PreviewArrow>();
-        private readonly List<ReceptorVisual> receptors = new List<ReceptorVisual>();
 
         private Container playfield = null!;
         private Container markersContainer = null!;
@@ -78,7 +69,6 @@ namespace osu.Game.Practice
         {
             this.entry = entry;
             keyCount = Math.Max(1, entry.KeyCount);
-            previewSkin = PracticeSkinState.Current;
 
             RelativeSizeAxes = Axes.X;
             Height = 490;
@@ -106,7 +96,7 @@ namespace osu.Game.Practice
             title.Origin = Anchor.TopLeft;
             content.Add(title);
 
-            var subtitle = PracticeText.Create($"Audio-synced preview — {PracticeSkinState.DisplayName(previewSkin)} skin", 10, PracticeTheme.TextMuted, FontWeight.Regular);
+            var subtitle = PracticeText.Create("Audio-synced preview — no replay required", 10, PracticeTheme.TextMuted, FontWeight.Regular);
             subtitle.Anchor = Anchor.TopRight;
             subtitle.Origin = Anchor.TopRight;
             content.Add(subtitle);
@@ -141,22 +131,15 @@ namespace osu.Game.Practice
                 });
             }
 
-            if (previewSkin == PracticeGameplaySkin.Osu)
+            playfield.Add(new Box
             {
-                playfield.Add(new Box
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.TopLeft,
-                    Position = new Vector2(0, receptor_y - 1),
-                    RelativeSizeAxes = Axes.X,
-                    Height = 2,
-                    Colour = PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.85f),
-                });
-            }
-            else
-            {
-                buildReceptors();
-            }
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Position = new Vector2(0, receptor_y - 1),
+                RelativeSizeAxes = Axes.X,
+                Height = 2,
+                Colour = PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.85f),
+            });
 
             // Hold bodies are added before note heads so heads always render on top.
             for (int i = 0; i < body_pool_size; i++)
@@ -166,23 +149,11 @@ namespace osu.Game.Practice
                 playfield.Add(tile.Root);
             }
 
-            if (previewSkin == PracticeGameplaySkin.Arrow)
+            for (int i = 0; i < head_pool_size; i++)
             {
-                for (int i = 0; i < head_pool_size; i++)
-                {
-                    var arrow = new PreviewArrow(70, false);
-                    arrowPool.Add(arrow);
-                    playfield.Add(arrow.Root);
-                }
-            }
-            else
-            {
-                for (int i = 0; i < head_pool_size; i++)
-                {
-                    var tile = new PoolTile();
-                    headPool.Add(tile);
-                    playfield.Add(tile.Root);
-                }
+                var tile = new PoolTile();
+                headPool.Add(tile);
+                playfield.Add(tile.Root);
             }
 
             content.Add(playfield);
@@ -270,121 +241,12 @@ namespace osu.Game.Practice
                 Margin = new MarginPadding { Top = 2 },
             };
 
-            if (previewSkin == PracticeGameplaySkin.Osu)
-            {
-                legend.Add(createLegendItem("Rice", Color4.White));
-                legend.Add(createLegendItem("Jump", new Color4(111, 196, 255, 255)));
-                legend.Add(createLegendItem("Hand", new Color4(126, 232, 146, 255)));
-                legend.Add(createLegendItem("Quad", new Color4(255, 196, 92, 255)));
-                legend.Add(createLegendItem("Hold", PracticeTheme.Accent));
-            }
-            else if (previewSkin == PracticeGameplaySkin.Arrow)
-            {
-                legend.Add(createLegendItem("Arrow notes", arrow_border));
-                legend.Add(createLegendItem("Hold body", arrow_fill));
-                legend.Add(createLegendItem("Receptors", receptor_colour));
-            }
-            else
-            {
-                legend.Add(createLegendItem("Rice / notes", Color4.White));
-                legend.Add(createLegendItem("Hold body", PracticeTheme.Accent));
-                legend.Add(createLegendItem("Receptors", receptor_colour));
-            }
-
+            legend.Add(createLegendItem("Rice", Color4.White));
+            legend.Add(createLegendItem("Jump", new Color4(111, 196, 255, 255)));
+            legend.Add(createLegendItem("Hand", new Color4(126, 232, 146, 255)));
+            legend.Add(createLegendItem("Quad", new Color4(255, 196, 92, 255)));
+            legend.Add(createLegendItem("Hold", PracticeTheme.Accent));
             right.Add(legend);
-        }
-
-        private void buildReceptors()
-        {
-            for (int lane = 0; lane < keyCount; lane++)
-            {
-                Container root;
-                float baseWidth;
-
-                switch (previewSkin)
-                {
-                    case PracticeGameplaySkin.Arrow:
-                        var arrow = new PreviewArrow(70, true);
-                        arrow.Root.Rotation = arrowRotationFor(lane, keyCount);
-                        root = arrow.Root;
-                        baseWidth = 70;
-                        break;
-
-                    case PracticeGameplaySkin.Circle:
-                        root = new CircularContainer
-                        {
-                            Anchor = Anchor.TopLeft,
-                            Origin = Anchor.Centre,
-                            Size = new Vector2(64),
-                            Masking = true,
-                            BorderThickness = 3,
-                            BorderColour = receptor_colour,
-                            Child = new Box
-                            {
-                                RelativeSizeAxes = Axes.Both,
-                                Colour = new Color4(4, 4, 6, 255),
-                            }
-                        };
-                        baseWidth = 64;
-                        break;
-
-                    case PracticeGameplaySkin.Owl:
-                        root = new Container
-                        {
-                            Anchor = Anchor.TopLeft,
-                            Origin = Anchor.Centre,
-                            Size = new Vector2(80, 12),
-                            Masking = true,
-                            CornerRadius = 6,
-                            BorderThickness = 1.5f,
-                            BorderColour = receptor_colour,
-                            Child = new Box
-                            {
-                                RelativeSizeAxes = Axes.Both,
-                                Colour = new Color4(4, 4, 6, 255),
-                            }
-                        };
-                        baseWidth = 80;
-                        break;
-
-                    default:
-                        root = new Container
-                        {
-                            Anchor = Anchor.TopLeft,
-                            Origin = Anchor.Centre,
-                            Size = new Vector2(80, 11),
-                            Masking = true,
-                            CornerRadius = 2,
-                            BorderThickness = 1.5f,
-                            BorderColour = receptor_colour,
-                            Child = new Box
-                            {
-                                RelativeSizeAxes = Axes.Both,
-                                Colour = new Color4(4, 4, 6, 255),
-                            }
-                        };
-                        baseWidth = 80;
-                        break;
-                }
-
-                root.Alpha = 1;
-                playfield.Add(root);
-                receptors.Add(new ReceptorVisual(root, lane, baseWidth));
-            }
-        }
-
-        private static float arrowRotationFor(int lane, int keyCount)
-        {
-            if (keyCount <= 1)
-                return 180;
-
-            if (lane <= 0)
-                return 270;
-
-            if (lane >= keyCount - 1)
-                return 90;
-
-            return lane % 2 == 1 ? 180 : 0;
         }
 
         [BackgroundDependencyLoader]
@@ -821,11 +683,8 @@ namespace osu.Game.Practice
             float pxPerMs = (receptor_y - top_margin) / view_lead_ms;
             double windowEnd = positionMs + view_lead_ms + 120;
 
-            updateReceptors(laneWidth);
-
             int headIndex = 0;
             int bodyIndex = 0;
-            int arrowIndex = 0;
 
             for (int i = 0; i < notes.Count; i++)
             {
@@ -846,7 +705,8 @@ namespace osu.Game.Practice
                 }
 
                 float yHead = receptor_y - (float)((note.Start - positionMs) * pxPerMs);
-                float laneCenter = (note.Column + 0.5f) * laneWidth;
+                float headWidth = laneWidth * 0.84f;
+                float headHeight = Math.Clamp(laneWidth * 0.34f, 9f, 20f);
 
                 if (note.IsHold)
                 {
@@ -858,138 +718,32 @@ namespace osu.Game.Practice
                     if (bodyHeight > 1 && bodyTop < playfield_height && bodyBottom > 0 && bodyIndex < bodyPool.Count)
                     {
                         var body = bodyPool[bodyIndex++];
-                        float bodyWidth;
-                        Color4 fill;
-                        float corner;
-                        Color4 border = Color4.Transparent;
-                        float borderThickness = 0;
-
-                        switch (previewSkin)
-                        {
-                            case PracticeGameplaySkin.Circle:
-                                bodyWidth = laneWidth * 0.20f;
-                                fill = Color4.White;
-                                corner = 3;
-                                border = hold_body_border;
-                                borderThickness = 2.5f;
-                                break;
-
-                            case PracticeGameplaySkin.Arrow:
-                                bodyWidth = laneWidth * 0.42f;
-                                fill = arrow_fill;
-                                corner = 3;
-                                border = arrow_border;
-                                borderThickness = 3;
-                                break;
-
-                            case PracticeGameplaySkin.Bar:
-                                bodyWidth = laneWidth * 0.82f;
-                                fill = Color4.White.Opacity(0.55f);
-                                corner = 2;
-                                break;
-
-                            case PracticeGameplaySkin.Owl:
-                                bodyWidth = laneWidth * 0.58f;
-                                fill = Color4.White.Opacity(0.5f);
-                                corner = 3;
-                                break;
-
-                            default:
-                                bodyWidth = laneWidth * 0.32f;
-                                fill = PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.55f);
-                                corner = 3;
-                                break;
-                        }
-
                         body.Set(
-                            laneCenter - bodyWidth / 2f,
+                            note.Column * laneWidth + laneWidth * 0.34f,
                             bodyTop,
-                            bodyWidth,
+                            laneWidth * 0.32f,
                             bodyHeight,
-                            fill,
-                            corner,
-                            borderThickness > 0 ? border : null,
-                            borderThickness);
+                            PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.55f));
                     }
                 }
 
-                switch (previewSkin)
+                if (yHead > -headHeight && yHead < playfield_height + headHeight && headIndex < headPool.Count)
                 {
-                    case PracticeGameplaySkin.Arrow:
-                        float arrowSize = laneWidth * 0.86f;
-
-                        if (yHead > -arrowSize && yHead < playfield_height + arrowSize && arrowIndex < arrowPool.Count)
-                            arrowPool[arrowIndex++].Set(laneCenter, yHead, arrowSize, arrowRotationFor(note.Column, keyCount));
-
-                        break;
-
-                    case PracticeGameplaySkin.Circle:
-                        float diameter = laneWidth * 0.80f;
-
-                        if (yHead > -diameter && yHead < playfield_height + diameter && headIndex < headPool.Count)
-                            headPool[headIndex++].Set(laneCenter - diameter / 2f, yHead - diameter / 2f, diameter, diameter, Color4.White, diameter / 2f);
-
-                        break;
-
-                    case PracticeGameplaySkin.Bar:
-                        float barWidth = laneWidth * 0.90f;
-                        const float barHeight = 11;
-
-                        if (yHead > -barHeight && yHead < playfield_height + barHeight && headIndex < headPool.Count)
-                            headPool[headIndex++].Set(laneCenter - barWidth / 2f, yHead - barHeight / 2f, barWidth, barHeight, Color4.White, 2);
-
-                        break;
-
-                    case PracticeGameplaySkin.Owl:
-                        float owlWidth = laneWidth * 0.88f;
-                        const float owlHeight = 12;
-
-                        if (yHead > -owlHeight && yHead < playfield_height + owlHeight && headIndex < headPool.Count)
-                            headPool[headIndex++].Set(laneCenter - owlWidth / 2f, yHead - owlHeight / 2f, owlWidth, owlHeight, Color4.White, 6, null, 0, true);
-
-                        break;
-
-                    default:
-                        float genericWidth = laneWidth * 0.84f;
-                        float genericHeight = Math.Clamp(laneWidth * 0.34f, 9f, 20f);
-
-                        if (yHead > -genericHeight && yHead < playfield_height + genericHeight && headIndex < headPool.Count)
-                            headPool[headIndex++].Set(laneCenter - genericWidth / 2f, yHead - genericHeight / 2f, genericWidth, genericHeight, colourForNote(note), 3);
-
-                        break;
+                    var head = headPool[headIndex++];
+                    head.Set(
+                        note.Column * laneWidth + (laneWidth - headWidth) / 2f,
+                        yHead - headHeight / 2f,
+                        headWidth,
+                        headHeight,
+                        colourForNote(note));
                 }
             }
 
             for (int i = headIndex; i < headPool.Count; i++)
                 headPool[i].Hide();
 
-            for (int i = arrowIndex; i < arrowPool.Count; i++)
-                arrowPool[i].Hide();
-
             for (int i = bodyIndex; i < bodyPool.Count; i++)
                 bodyPool[i].Hide();
-        }
-
-        private void updateReceptors(float laneWidth)
-        {
-            if (receptors.Count == 0)
-                return;
-
-            float widthFraction = previewSkin switch
-            {
-                PracticeGameplaySkin.Arrow => 0.86f,
-                PracticeGameplaySkin.Circle => 0.80f,
-                PracticeGameplaySkin.Bar => 0.90f,
-                PracticeGameplaySkin.Owl => 0.88f,
-                _ => 0.86f,
-            };
-
-            foreach (var receptor in receptors)
-            {
-                receptor.Root.Position = new Vector2((receptor.Lane + 0.5f) * laneWidth, receptor_y);
-                float scale = laneWidth * widthFraction / receptor.BaseWidth;
-                receptor.Root.Scale = new Vector2(scale);
-            }
         }
 
         private static Color4 colourForNote(ChartNote note)
@@ -1093,7 +847,6 @@ namespace osu.Game.Practice
         {
             public readonly Container Root;
             public readonly Box Fill;
-            private readonly Container dots;
 
             public PoolTile()
             {
@@ -1104,151 +857,18 @@ namespace osu.Game.Practice
                     Alpha = 0,
                     Masking = true,
                     CornerRadius = 3,
-                };
-
-                Root.Add(Fill = new Box
-                {
-                    RelativeSizeAxes = Axes.Both,
-                });
-
-                Root.Add(dots = new Container
-                {
-                    Anchor = Anchor.Centre,
-                    Origin = Anchor.Centre,
-                    AutoSizeAxes = Axes.Both,
-                    Alpha = 0,
-                    Child = new FillFlowContainer
+                    Child = Fill = new Box
                     {
-                        AutoSizeAxes = Axes.Both,
-                        Direction = FillDirection.Horizontal,
-                        Spacing = new Vector2(3, 0),
-                        Children = new Drawable[]
-                        {
-                            new Box { Size = new Vector2(3), Colour = Color4.Black },
-                            new Box { Size = new Vector2(3), Colour = Color4.Black },
-                        }
+                        RelativeSizeAxes = Axes.Both,
                     }
-                });
+                };
             }
 
-            public void Set(float x, float y, float width, float height, Color4 colour, float cornerRadius = 3, Color4? borderColour = null, float borderThickness = 0, bool showDots = false)
+            public void Set(float x, float y, float width, float height, Color4 colour)
             {
                 Root.Position = new Vector2(x, y);
                 Root.Size = new Vector2(width, height);
-                Root.CornerRadius = cornerRadius;
-                Root.BorderThickness = borderThickness;
-                Root.BorderColour = borderColour ?? Color4.Transparent;
                 Fill.Colour = colour;
-                dots.Alpha = showDots ? 1 : 0;
-                Root.Alpha = 1;
-            }
-
-            public void Hide() => Root.Alpha = 0;
-        }
-
-        private sealed class ReceptorVisual
-        {
-            public readonly Container Root;
-            public readonly int Lane;
-            public readonly float BaseWidth;
-
-            public ReceptorVisual(Container root, int lane, float baseWidth)
-            {
-                Root = root;
-                Lane = lane;
-                BaseWidth = baseWidth;
-            }
-        }
-
-        /// <summary>
-        /// Skin-accurate arrow used for the Arrow skin preview (notes and receptors).
-        /// Base size is 70; caller scales/rotates it to the lane.
-        /// </summary>
-        private sealed class PreviewArrow
-        {
-            private const float base_size = 70;
-            public readonly Container Root;
-
-            public PreviewArrow(float size, bool receptor)
-            {
-                Color4 borderColour = receptor ? receptor_colour : arrow_border;
-                Color4 fillColour = receptor ? new Color4(4, 4, 6, 255) : arrow_fill;
-
-                Root = new Container
-                {
-                    Anchor = Anchor.TopLeft,
-                    Origin = Anchor.Centre,
-                    Size = new Vector2(base_size),
-                    Alpha = 0,
-                };
-
-                Root.Add(new Triangle
-                {
-                    Size = new Vector2(base_size, base_size * 0.60f),
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Colour = borderColour,
-                });
-
-                Root.Add(new Container
-                {
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Y = base_size * 0.52f,
-                    Width = base_size * 0.42f,
-                    Height = base_size * 0.46f,
-                    CornerRadius = base_size * 0.05f,
-                    Masking = true,
-                    Child = new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = borderColour,
-                    }
-                });
-
-                Root.Add(new Triangle
-                {
-                    Size = new Vector2(base_size * 0.70f, base_size * 0.42f),
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Y = base_size * 0.10f,
-                    Colour = fillColour,
-                });
-
-                Root.Add(new Container
-                {
-                    Anchor = Anchor.TopCentre,
-                    Origin = Anchor.TopCentre,
-                    Y = base_size * 0.50f,
-                    Width = base_size * 0.30f,
-                    Height = base_size * 0.40f,
-                    CornerRadius = base_size * 0.02f,
-                    Masking = true,
-                    Child = new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = fillColour,
-                    }
-                });
-
-                if (!receptor)
-                {
-                    Root.Add(new Box
-                    {
-                        Size = new Vector2(base_size * 0.15f),
-                        Anchor = Anchor.TopCentre,
-                        Origin = Anchor.TopCentre,
-                        Position = new Vector2(0, base_size * 0.50f),
-                        Colour = Color4.Black,
-                    });
-                }
-            }
-
-            public void Set(float centreX, float centreY, float size, float rotation)
-            {
-                Root.Position = new Vector2(centreX, centreY);
-                Root.Scale = new Vector2(size / base_size);
-                Root.Rotation = rotation;
                 Root.Alpha = 1;
             }
 
