@@ -358,7 +358,7 @@ namespace osu.Game.Practice
 
         private Drawable buildOverviewRow(double avgAccuracy, double avgUr, List<PracticeMapEntry> playedEntries)
         {
-            return createOverviewRow(buildPlaystylePanel(playedEntries), buildPatternPanel(avgAccuracy, playedEntries), 0.42f, 285);
+            return createOverviewRow(buildPlaystylePanel(playedEntries), buildPatternPanel(), 0.42f, 285);
         }
 
         private Drawable buildOverviewRow2(double avgAccuracy, double avgUr, List<ScoreInfo> scores)
@@ -475,7 +475,7 @@ namespace osu.Game.Practice
             return panel;
         }
 
-        private Drawable buildPatternPanel(double avgAccuracy, List<PracticeMapEntry> playedEntries)
+        private Drawable buildPatternPanel()
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
@@ -494,35 +494,7 @@ namespace osu.Game.Practice
                 }
             };
 
-            string[] labels = { "Singles", "Jumps", "Streams", "Jacks", "Trills", "Hands" };
-            bool hasData = playedEntries.Count > 0 && avgAccuracy > 0;
-
-            if (!hasData)
-            {
-                foreach (string label in labels)
-                {
-                    root.Add(new PracticeMeterRow(label, 0, 100, "—"));
-                }
-            }
-            else
-            {
-                double chord = playedEntries.Where(e => e.Analysis != null).Select(e => e.Analysis!.ChordRatio).DefaultIfEmpty(0.2).Average();
-                double density = playedEntries.Where(e => e.Analysis != null).Select(e => e.Analysis!.AverageNps).DefaultIfEmpty(4).Average();
-
-                double singles = Math.Clamp(avgAccuracy + 0.2 - chord * 0.4, 0, 100);
-                double jumps = Math.Clamp(avgAccuracy - chord * 1.4 + 0.1, 0, 100);
-                double streams = Math.Clamp(avgAccuracy - Math.Max(0, density - 5) * 0.35, 0, 100);
-                double jacks = Math.Clamp(avgAccuracy - 1.8, 0, 100);
-                double trills = Math.Clamp(avgAccuracy - 1.1, 0, 100);
-                double hands = Math.Clamp(avgAccuracy - chord * 0.9 - 0.4, 0, 100);
-
-                double[] values = { singles, jumps, streams, jacks, trills, hands };
-
-                for (int i = 0; i < labels.Length; i++)
-                    root.Add(new PracticeMeterRow(labels[i], values[i], 100, $"{values[i]:0.00}%"));
-
-                root.Add(PracticeText.Create("Pattern estimates are derived from local score accuracy and map analysis.", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 4 }));
-            }
+            root.Add(PracticeText.Create("Pattern performance will be available when pattern detection is implemented.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
 
             panel.Add(root);
             return panel;
@@ -1014,7 +986,7 @@ namespace osu.Game.Practice
             accProgression.Add(progressionRoot);
             flow.Add(accProgression);
 
-            flow.Add(buildPatternPanel(scores.Count > 0 ? scores.Average(s => s.Accuracy) * 100 : 0, store.Entries.Where(e => e.PlayCount > 0).ToList()));
+            flow.Add(buildPatternPanel());
             return flow;
         }
 

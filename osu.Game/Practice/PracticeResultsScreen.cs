@@ -552,36 +552,13 @@ namespace osu.Game.Practice
                 t.Origin = Anchor.TopLeft;
             }));
 
-            double acc = score.Accuracy * 100;
-            double keyCount = Math.Max(1, Beatmap.Value.BeatmapInfo.Difficulty.CircleSize);
-            double chordEstimate = Math.Clamp((keyCount - 3) / 5.0, 0.05, 0.6);
-
-            var bars = new FillFlowContainer
+            panel.Add(PracticeText.Create("Pattern performance will be available when pattern detection is implemented.", 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
             {
-                Anchor = Anchor.TopLeft,
-                Origin = Anchor.TopLeft,
-                Position = new Vector2(0, 36),
-                RelativeSizeAxes = Axes.X,
-                Width = 1,
-                AutoSizeAxes = Axes.Y,
-                Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 0),
-            };
-
-            (string label, double value)[] patterns =
-            {
-                ("Singles", Math.Clamp(acc + 0.3 - chordEstimate * 0.4, 0, 100)),
-                ("Jumps", Math.Clamp(acc - chordEstimate * 1.4 + 0.1, 0, 100)),
-                ("Streams", Math.Clamp(acc - Math.Max(0, Beatmap.Value.BeatmapInfo.BPM - 150) * 0.01, 0, 100)),
-                ("Jacks", Math.Clamp(acc - 1.6, 0, 100)),
-                ("Trills", Math.Clamp(acc - 0.9, 0, 100)),
-                ("Hands", Math.Clamp(acc - chordEstimate * 0.9 - 0.3, 0, 100)),
-            };
-
-            foreach (var pattern in patterns)
-                bars.Add(new PracticeMeterRow(pattern.label, pattern.value, 100, $"{pattern.value:0.00}%"));
-
-            panel.Add(bars);
+                t.Anchor = Anchor.TopLeft;
+                t.Origin = Anchor.TopLeft;
+                t.Position = new Vector2(0, 36);
+                t.RelativeSizeAxes = Axes.X;
+            }));
             return panel;
         }
 
@@ -602,8 +579,8 @@ namespace osu.Game.Practice
 
             int misses = count(HitResult.Miss) + count(HitResult.Meh);
             string text = misses == 0
-                ? "No missed notes or low judgements in this run. Your consistency held across the chart."
-                : $"This run recorded {misses} miss{(misses == 1 ? string.Empty : "es")} or low judgements. Replay the map and use section practice on your weakest areas.";
+                ? "No missed notes or low judgements in this run."
+                : $"This run recorded {misses} miss{(misses == 1 ? string.Empty : "es")} or low judgements. Replay the map to practise.";
 
             panel.Add(PracticeText.Create(text, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
             {

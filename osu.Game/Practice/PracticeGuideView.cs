@@ -180,8 +180,8 @@ namespace osu.Game.Practice
                         new[]
                         {
                             "Open Play to browse your local mania beatmaps in the Library.",
-                            "Pick a map, inspect its pattern breakdown and press Play to start a session.",
-                            "After each play, review the Results screen for accuracy, timing and practice suggestions.",
+                            "Pick a map, inspect its available statistics and press Play to start a session.",
+                            "After each play, review your accuracy and timing on the Results screen.",
                             "Use Profile to track progress and Collections to organise focused practice sets.",
                         },
                         ("Open Library", openLibrary),
@@ -194,7 +194,7 @@ namespace osu.Game.Practice
                     flow.Add(buildPatternCard("4K — Four Keys", "The most common mania key mode. Notes are played across four lanes with two fingers per hand. A great starting point for reading chords and streams.", "4K"));
                     flow.Add(buildPatternCard("5K — Five Keys", "Adds a centre lane. Common in older charts and provides more room for one-handed trills and stair patterns.", "5K"));
                     flow.Add(buildPatternCard("6K — Six Keys", "Three lanes per hand. Often used for technical and jump-heavy charts. Hand balance becomes important.", "6K"));
-                    flow.Add(buildPatternCard("7K — Seven Keys", "Four lanes plus a centre lane on each side. The classic full mania layout, common in competitive play for streams, jacks and handstreams.", "7K"));
+                    flow.Add(buildPatternCard("7K — Seven Keys", "Seven lanes give you more keys to coordinate. Choose a comfortable key layout in Settings.", "7K"));
                     break;
 
                 case GuideCategory.Patterns:
@@ -228,7 +228,7 @@ namespace osu.Game.Practice
                         new[]
                         {
                             "Pick a map whose dominant pattern matches your focus area.",
-                            "Work in short sections with the Section Loop control before attempting full runs.",
+                            "Practise at a comfortable difficulty before attempting more demanding maps.",
                             "Alternate between comfort maps and challenge maps to avoid fatigue.",
                             "Finish a session with one full play and review the Results recommendations.",
                         },
@@ -242,7 +242,7 @@ namespace osu.Game.Practice
                         "Your profile is built entirely from local scores. Over time it shows how your accuracy, consistency and pattern coverage change.",
                         new[]
                         {
-                            "Profile > Overview summarises playstyle, pattern performance and map distribution.",
+                            "Profile > Overview summarises your available local performance data.",
                             "Play History lists every local score for quick review.",
                             "Favourites and custom Collections in the Library keep maps you want to revisit close by.",
                             "Accuracy History in the Library details panel shows your trend on each map.",

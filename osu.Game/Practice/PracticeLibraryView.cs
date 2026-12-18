@@ -436,7 +436,7 @@ namespace osu.Game.Practice
                 refreshList();
             }, count: store.Entries.Count(e => e.PlayCount > 0).ToString(), active: section == LibrarySection.Practice && selectedSkillset == null, indent: true));
 
-            sidebarFlow.Add(createCollapsibleHeader("Skillsets", skillsetsExpanded, () =>
+            sidebarFlow.Add(createCollapsibleHeader("Estimated skillsets", skillsetsExpanded, () =>
             {
                 skillsetsExpanded = !skillsetsExpanded;
                 rebuildSidebar();
@@ -1076,7 +1076,7 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     createDetailTab("Overview", LibraryDetailTab.Overview),
-                    createDetailTab("Map Preview", LibraryDetailTab.MapPreview),
+                    createDetailTab("Note Density", LibraryDetailTab.MapPreview),
                     createDetailTab("Accuracy", LibraryDetailTab.Accuracy),
                     createDetailTab("Details", LibraryDetailTab.Details),
                 }
@@ -1244,8 +1244,6 @@ namespace osu.Game.Practice
             }
             else
             {
-                var breakdown = computePatternBreakdown(analysis);
-
                 var left = new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
@@ -1255,8 +1253,9 @@ namespace osu.Game.Practice
                     Spacing = new Vector2(0, 2),
                 };
 
-                foreach (var pair in breakdown)
-                    left.Add(new PracticeMeterRow(pair.Key, pair.Value, 100, $"{pair.Value:0}%"));
+                left.Add(new PracticeMeterRow("Long notes", analysis.HoldRatio * 100, 100, $"{analysis.HoldRatio * 100:0}%"));
+                left.Add(new PracticeMeterRow("Chord rows", analysis.ChordRatio * 100, 100, $"{analysis.ChordRatio * 100:0}%"));
+                left.Add(PracticeText.Create("Pattern detection is in development.", 10, PracticeTheme.TextMuted, FontWeight.Regular));
 
                 var right = new FillFlowContainer
                 {
@@ -1280,7 +1279,7 @@ namespace osu.Game.Practice
                     Margin = new MarginPadding { Top = 6 },
                     Children = new Drawable[]
                     {
-                        PracticeText.SectionLabel("Dominant Skillset"),
+                        PracticeText.SectionLabel("Estimated skillset"),
                         createPill(analysis.DominantSkillset, true),
                     }
                 });
@@ -1373,7 +1372,7 @@ namespace osu.Game.Practice
                 Height = 20,
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("Map Preview", 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
+                    PracticeText.Create("Note Density", 14, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t =>
                     {
                         t.Anchor = Anchor.CentreLeft;
                         t.Origin = Anchor.CentreLeft;
@@ -1414,164 +1413,9 @@ namespace osu.Game.Practice
                 });
             }
 
-            timeline.Add(new Container
-            {
-                RelativePositionAxes = Axes.X,
-                RelativeSizeAxes = Axes.Y,
-                Position = new Vector2(0.35f, 0),
-                Width = 2,
-                Children = new Drawable[]
-                {
-                    new Box
-                    {
-                        RelativeSizeAxes = Axes.Both,
-                        Colour = PracticeTheme.Accent,
-                    },
-                    new Container
-                    {
-                        Anchor = Anchor.TopCentre,
-                        Origin = Anchor.TopCentre,
-                        Size = new Vector2(8, 8),
-                        Rotation = 45,
-                        Masking = true,
-                        CornerRadius = 1,
-                        Child = new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = PracticeTheme.Accent,
-                        }
-                    }
-                }
-            });
-
             content.Add(timeline);
 
-            var timelineInfo = new Container
-            {
-                RelativeSizeAxes = Axes.X,
-                Height = 16,
-                Children = new Drawable[]
-                {
-                    PracticeText.Create("0:00", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
-                    {
-                        t.Anchor = Anchor.CentreLeft;
-                        t.Origin = Anchor.CentreLeft;
-                    }),
-                    PracticeText.Create(PracticeTheme.FormatTime(entry.Length * 0.35), 9, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
-                    {
-                        t.Anchor = Anchor.Centre;
-                        t.Origin = Anchor.Centre;
-                    }),
-                    PracticeText.Create(entry.LengthText, 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
-                    {
-                        t.Anchor = Anchor.CentreRight;
-                        t.Origin = Anchor.CentreRight;
-                    }),
-                }
-            };
-            content.Add(timelineInfo);
-
-            int speedIndex = 1;
-            string[] speeds = { "0.75×", "1.00×", "1.25×", "1.50×" };
-
-            var playPreview = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 6, true)
-            {
-                Width = 64,
-                Height = 32,
-                Action = () => playBeatmap(entry.Beatmap),
-            };
-            playPreview.Content.Add(PracticeText.Icon(FontAwesome.Solid.Play, 11, PracticeTheme.TextPrimary).With(i =>
-            {
-                i.Anchor = Anchor.Centre;
-                i.Origin = Anchor.Centre;
-            }));
-
-            var speedLabel = PracticeText.Create(speeds[speedIndex], 11, PracticeTheme.TextPrimary, FontWeight.Medium);
-            speedLabel.Anchor = Anchor.Centre;
-            speedLabel.Origin = Anchor.Centre;
-
-            var speedButton = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 6, true)
-            {
-                Width = 84,
-                Height = 32,
-                Action = () =>
-                {
-                    speedIndex = (speedIndex + 1) % speeds.Length;
-                    speedLabel.Text = speeds[speedIndex];
-                },
-            };
-            speedButton.Content.Add(speedLabel);
-            speedButton.Content.Add(PracticeText.Icon(FontAwesome.Solid.ChevronDown, 9, PracticeTheme.TextMuted).With(i =>
-            {
-                i.Anchor = Anchor.CentreRight;
-                i.Origin = Anchor.CentreRight;
-                i.Margin = new MarginPadding { Right = 8 };
-            }));
-
-            PracticeHoverContainer loopButton = null!;
-            bool sectionLoop = false;
-            var loopText = PracticeText.Create("Section Loop", 11, PracticeTheme.TextPrimary, FontWeight.Medium);
-            loopText.Anchor = Anchor.Centre;
-            loopText.Origin = Anchor.Centre;
-
-            loopButton = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 6, true)
-            {
-                Width = 142,
-                Height = 32,
-                Action = () =>
-                {
-                    sectionLoop = !sectionLoop;
-                    loopButton.BackgroundColour = sectionLoop ? PracticeTheme.Accent : PracticeTheme.SurfaceRaised;
-                    loopText.Colour = sectionLoop ? PracticeTheme.AccentText : PracticeTheme.TextPrimary;
-                },
-            };
-            loopButton.Content.Add(loopText);
-            loopButton.Content.Add(PracticeText.Icon(FontAwesome.Solid.FastBackward, 9, PracticeTheme.TextMuted).With(i =>
-            {
-                i.Anchor = Anchor.CentreLeft;
-                i.Origin = Anchor.CentreLeft;
-                i.Margin = new MarginPadding { Left = 10 };
-            }));
-            loopButton.Content.Add(PracticeText.Icon(FontAwesome.Solid.FastForward, 9, PracticeTheme.TextMuted).With(i =>
-            {
-                i.Anchor = Anchor.CentreRight;
-                i.Origin = Anchor.CentreRight;
-                i.Margin = new MarginPadding { Right = 10 };
-            }));
-
-            bool bracketActive = false;
-            var bracketLabel = PracticeText.Create("[ ]", 11, PracticeTheme.TextPrimary, FontWeight.SemiBold);
-            bracketLabel.Anchor = Anchor.Centre;
-            bracketLabel.Origin = Anchor.Centre;
-
-            PracticeHoverContainer bracketButton = null!;
-            bracketButton = new PracticeHoverContainer(PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover, 6, true)
-            {
-                Width = 42,
-                Height = 32,
-                Action = () =>
-                {
-                    bracketActive = !bracketActive;
-                    bracketButton.BackgroundColour = bracketActive ? PracticeTheme.Accent : PracticeTheme.SurfaceRaised;
-                    bracketLabel.Colour = bracketActive ? PracticeTheme.AccentText : PracticeTheme.TextPrimary;
-                },
-            };
-            bracketButton.Content.Add(bracketLabel);
-
-            content.Add(new FillFlowContainer
-            {
-                RelativeSizeAxes = Axes.X,
-                AutoSizeAxes = Axes.Y,
-                Direction = FillDirection.Horizontal,
-                Spacing = new Vector2(8, 0),
-                Children = new Drawable[]
-                {
-                    playPreview,
-                    speedButton,
-                    loopButton,
-                    bracketButton,
-                }
-            });
+            content.Add(PracticeText.Create("Density overview", 10, PracticeTheme.TextMuted, FontWeight.Regular));
 
             return panel;
         }
@@ -1789,35 +1633,6 @@ namespace osu.Game.Practice
             return panel;
         }
 
-        private static Dictionary<string, double> computePatternBreakdown(MapAnalysis analysis)
-        {
-            double hold = analysis.HoldRatio;
-            double chord = analysis.ChordRatio;
-            double density = Math.Clamp(analysis.AverageNps / 14.0, 0, 1);
-            double jack = Math.Clamp(analysis.PeakNps / Math.Max(1, analysis.AverageNps * 1.8) - 0.45, 0, 1) * 0.4;
-            double trill = Math.Clamp(0.08 + (1 - chord) * density * 0.16, 0, 0.22);
-            double streams = Math.Clamp(density * (1 - chord * 0.5), 0, 1);
-            double jumpstreams = Math.Clamp(chord * (0.4 + density * 0.6), 0, 1);
-            double hands = Math.Clamp(Math.Max(0, chord - 0.25) * 1.5, 0, 1);
-            double longNotes = Math.Clamp(hold * 1.6, 0, 1);
-
-            var raw = new (string name, double value)[]
-            {
-                ("Jumpstreams", jumpstreams),
-                ("Streams", streams),
-                ("Jacks", jack),
-                ("Trills", trill),
-                ("Hands", hands),
-                ("Long Notes", longNotes),
-            };
-
-            double total = raw.Sum(r => r.value);
-            var result = new Dictionary<string, double>();
-            foreach (var entry in raw)
-                result[entry.name] = total <= 0 ? 0 : entry.value / total * 100;
-            return result;
-        }
-
         private static Container createPill(string text, bool filled = false)
         {
             return new Container
@@ -1933,10 +1748,7 @@ namespace osu.Game.Practice
 
             if (entry.Analysis != null)
             {
-                tagsFlow.Add(createTag(entry.Analysis.DominantSkillset));
-                string secondary = entry.Analysis.ChordRatio >= 0.2 ? "Jumpstreams" : entry.Analysis.AverageNps >= 4 ? "Streams" : entry.KeyModeLabel;
-                if (secondary != entry.Analysis.DominantSkillset)
-                    tagsFlow.Add(createTag(secondary));
+                tagsFlow.Add(createTag($"Est. {entry.Analysis.DominantSkillset}"));
             }
             else
             {

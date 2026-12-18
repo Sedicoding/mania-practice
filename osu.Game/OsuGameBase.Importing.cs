@@ -79,6 +79,12 @@ namespace osu.Game
             if (paths.Length == 0)
                 return;
 
+            if (IsRulesetFixed)
+            {
+                await Import(paths.Select(path => new ImportTask(path)).ToArray()).ConfigureAwait(false);
+                return;
+            }
+
             var filesPerExtension = paths.GroupBy(p => Path.GetExtension(p).ToLowerInvariant());
             var importers = await runOnImportersAsync(importers => importers.ToArray()).ConfigureAwait(false);
 

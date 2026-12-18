@@ -54,7 +54,7 @@ namespace osu.Game.Practice
         public int PlayCount => Scores.Count;
         public bool HasPlayed => PlayCount > 0;
 
-        public PracticeMapEntry(BeatmapSetInfo set, BeatmapInfo beatmap)
+        public PracticeMapEntry(BeatmapSetInfo set, BeatmapInfo beatmap, Ruleset maniaRuleset)
         {
             Set = set;
             Beatmap = beatmap;
@@ -63,7 +63,7 @@ namespace osu.Game.Practice
             Artist = !string.IsNullOrWhiteSpace(beatmap.Metadata.ArtistUnicode) ? beatmap.Metadata.ArtistUnicode : beatmap.Metadata.Artist;
             Creator = beatmap.Metadata.Author.Username;
             DifficultyName = string.IsNullOrWhiteSpace(beatmap.DifficultyName) ? "Normal" : beatmap.DifficultyName;
-            KeyCount = Math.Max(1, (int)Math.Round(beatmap.Difficulty.CircleSize));
+            KeyCount = maniaRuleset.GetVariantForBeatmap(beatmap);
             Stars = beatmap.StarRating > 0 ? beatmap.StarRating : -1;
             Bpm = beatmap.BPM;
             Length = beatmap.Length;
@@ -163,6 +163,7 @@ namespace osu.Game.Practice
 
         private void loadBeatmaps()
         {
+            var maniaRuleset = ManiaRuleset!.CreateInstance();
             foreach (var set in beatmaps.GetAllUsableBeatmapSets())
             {
                 foreach (var beatmap in set.Beatmaps)
@@ -173,7 +174,7 @@ namespace osu.Game.Practice
                     if (!beatmap.AllowGameplayWithRuleset(ManiaRuleset!, allowConversion: true))
                         continue;
 
-                    Entries.Add(new PracticeMapEntry(set, beatmap));
+                    Entries.Add(new PracticeMapEntry(set, beatmap, maniaRuleset));
                 }
             }
 
