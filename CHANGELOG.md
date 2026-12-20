@@ -201,7 +201,7 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 
 ## Deprecation
 
-- Renma standalone client is deprecated. Future development moves to a modded extension for osu!lazer. Repository retained for reference.
+- Renma standalone client is deprecated. Future development moves to a modded extension for osu!lazer. Repository retained for reference. **The client is very buggy and needs significant work if you want to use it again.**
 
 ## Key files
 
