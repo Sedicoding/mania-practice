@@ -708,7 +708,7 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 8),
             };
 
-            for (int row = 0; row < 2; row++)
+            for (int row = 0; row * 4 < tiles.Length; row++)
             {
                 var rowContainer = new Container
                 {
@@ -718,7 +718,12 @@ namespace osu.Game.Practice
 
                 for (int col = 0; col < 4; col++)
                 {
-                    var tile = tiles[row * 4 + col];
+                    int tileIndex = row * 4 + col;
+
+                    if (tileIndex >= tiles.Length)
+                        break;
+
+                    var tile = tiles[tileIndex];
 
                     var cell = new Container
                     {

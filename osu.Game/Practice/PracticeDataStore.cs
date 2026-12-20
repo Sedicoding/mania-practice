@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions;
@@ -179,6 +180,7 @@ namespace osu.Game.Practice
         private readonly IAPIProvider api;
 
         private readonly ConcurrentDictionary<Guid, Task<MapAnalysis?>> pendingAnalysis = new ConcurrentDictionary<Guid, Task<MapAnalysis?>>();
+        private readonly SemaphoreSlim analysisSemaphore = new SemaphoreSlim(2);
         private readonly ConcurrentDictionary<Guid, byte> pendingDifficulty = new ConcurrentDictionary<Guid, byte>();
         private readonly ConcurrentDictionary<Guid, double?> starCache = new ConcurrentDictionary<Guid, double?>();
 
@@ -209,6 +211,7 @@ namespace osu.Game.Practice
 
         public void Load()
         {
+            var loadStopwatch = System.Diagnostics.Stopwatch.StartNew();
             ManiaRuleset = rulesets.GetRuleset(PracticeGame.ruleset_name);
 
             Entries.Clear();
@@ -230,6 +233,8 @@ namespace osu.Game.Practice
             foreach (var entry in Entries.Where(e => e.PlayCount > 0).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).Take(20))
                 RequestDifficulty(entry, _ => { });
 
+            loadStopwatch.Stop();
+            Logger.Log($"Renma data store loaded {Entries.Count} beatmap difficulties, {AllScores.Count} scores and {Collections.Count} collections in {loadStopwatch.ElapsedMilliseconds} ms.");
             Changed?.Invoke();
         }
 
@@ -455,7 +460,19 @@ namespace osu.Game.Practice
                 return;
             }
 
-            Task<MapAnalysis?> task = pendingAnalysis.GetOrAdd(entry.Beatmap.ID, _ => Task.Run(() => computeAnalysis(entry)));
+            Task<MapAnalysis?> task = pendingAnalysis.GetOrAdd(entry.Beatmap.ID, _ => Task.Run(() =>
+            {
+                analysisSemaphore.Wait();
+
+                try
+                {
+                    return computeAnalysis(entry);
+                }
+                finally
+                {
+                    analysisSemaphore.Release();
+                }
+            }));
 
             task.ContinueWith(t =>
             {

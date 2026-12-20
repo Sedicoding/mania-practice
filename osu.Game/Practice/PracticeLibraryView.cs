@@ -1102,17 +1102,6 @@ namespace osu.Game.Practice
                 row.SetSelected(captured == selectedEntry);
                 visibleRows[captured] = row;
                 listContent.Add(row);
-
-                if (entry.Stars <= 0)
-                {
-                    store.RequestDifficulty(entry, stars =>
-                    {
-                        if (visibleRows.TryGetValue(entry, out var target))
-                            target.UpdateStars(stars);
-                        if (selectedEntry == entry)
-                            buildDetail();
-                    });
-                }
             }
 
             if (filtered.Count > max_rendered_rows)
@@ -1745,7 +1734,7 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 8),
             };
 
-            for (int row = 0; row < 2; row++)
+            for (int row = 0; row * 4 < tiles.Length; row++)
             {
                 var rowContainer = new Container
                 {
@@ -1755,7 +1744,12 @@ namespace osu.Game.Practice
 
                 for (int col = 0; col < 4; col++)
                 {
-                    var tile = tiles[row * 4 + col];
+                    int tileIndex = row * 4 + col;
+
+                    if (tileIndex >= tiles.Length)
+                        break;
+
+                    var tile = tiles[tileIndex];
 
                     var tilePanel = new PracticePanel(8, PracticeTheme.SurfaceRaised, border: false)
                     {
