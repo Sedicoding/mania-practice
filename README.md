@@ -1,4 +1,6 @@
-# Renma
+# Renma (DEPRECATED)
+
+> **Deprecated:** This standalone Renma client is no longer maintained. Development is moving to a modded extension for osu!lazer. The code and history remain available for reference only.
 
 Renma is an AI-led practice platform for osu!mania based on osu!lazer. It supports native mania maps and lazer's standard-to-mania conversions, with a separate local beatmap and score library.
 

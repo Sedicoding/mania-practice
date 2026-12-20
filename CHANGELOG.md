@@ -199,6 +199,10 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - Removed per-row star difficulty requests and startup difficulty-calculation storm for large libraries (only recently played maps warm at startup); Library renders first 120 rows with a hint to search/filter.
 - Statistics: played maps are analysed first (max 60, debounced refresh); Map Distribution now shows analysed/played maps instead of 99% Unclassified of 13,916 maps; Playstyle Analysis and Pattern Performance panels now use MinaCalc skillsets/dominant skillsets instead of heuristic pattern categories.
 
+## Deprecation
+
+- Renma standalone client is deprecated. Future development moves to a modded extension for osu!lazer. Repository retained for reference.
+
 ## Key files
 
 | Area | Files |
