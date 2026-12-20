@@ -64,6 +64,11 @@ namespace osu.Game.Practice
         private bool patternProfileComputed;
         private VSRGPatternProfile? patternProfile;
         private MinaCalcResult? minaResult;
+        private RenmaAttemptInsight? attemptInsight;
+        private bool attemptInsightComputed;
+        private bool attemptTelemetrySaved;
+        private string? resultsAiAnswer;
+        private bool resultsAiPending;
         private List<ScoreInfo> historyScores = new List<ScoreInfo>();
 
         public PracticeResultsScreen(ScoreInfo score)
@@ -395,7 +400,9 @@ namespace osu.Game.Practice
             var row1 = twoColumn(buildTimingCard(), buildMinaDifficultyCard(), 390);
             contentHost.Add(row1);
 
-            var row2 = twoColumn(buildWeakSectionCard(), buildRecommendationsCard(), 190);
+            contentHost.Add(buildSectionSpreadCard());
+
+            var row2 = twoColumn(buildWeakSectionCard(), buildRecommendationsCard(), 250);
             contentHost.Add(row2);
             contentHost.Add(buildRelatedRow());
             contentHost.Add(buildOffsetCard());
@@ -688,7 +695,6 @@ namespace osu.Game.Practice
                 ("Streams", profile.StreamFamilyRunCount),
                 ("Jumps", profile.JumpChordCount),
                 ("Quads", profile.QuadChordCount),
-                ("Chordstreams", profile.ChordstreamRunCount),
             };
 
             var grid = new FillFlowContainer
@@ -844,12 +850,181 @@ namespace osu.Game.Practice
             return panel;
         }
 
+        private RenmaAttemptInsight? getAttemptInsight()
+        {
+            if (attemptInsightComputed)
+                return attemptInsight;
+
+            attemptInsightComputed = true;
+
+            try
+            {
+                var profile = getPatternProfile();
+                var info = Beatmap.Value.BeatmapInfo;
+                attemptInsight = RenmaAttemptAnalyzer.Analyze(score, profile?.Sections, info.ID.ToString(), info.Metadata.Title, info.DifficultyName);
+
+                if (!attemptTelemetrySaved)
+                {
+                    attemptTelemetrySaved = true;
+                    RenmaAttemptTelemetry.Save(storage, attemptInsight);
+                }
+            }
+            catch
+            {
+                attemptInsight = null;
+            }
+
+            return attemptInsight;
+        }
+
+        private Drawable buildSectionSpreadCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            flow.Add(PracticeText.Create("Input Spread by Section", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold));
+            flow.Add(PracticeText.Create("Built from this attempt's actual hit events: accuracy and drops for every section and column.", 9.5f, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            var insight = getAttemptInsight();
+
+            if (insight == null || insight.Sections.Count == 0)
+            {
+                flow.Add(PracticeText.Create("No detailed hit telemetry was recorded for this attempt. Play the map again to capture per-section input spread.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
+                panel.Add(flow);
+                return panel;
+            }
+
+            var stripLabel = new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Direction = FillDirection.Horizontal,
+                Spacing = new Vector2(12, 0),
+                Margin = new MarginPadding { Top = 4 },
+                Children = new Drawable[]
+                {
+                    PracticeText.Create("Section accuracy map", 10, PracticeTheme.TextSecondary, FontWeight.SemiBold),
+                    PracticeText.Create("Green ≥ 95%  ·  Amber 85–95%  ·  Red < 85%", 9, PracticeTheme.TextMuted, FontWeight.Regular),
+                }
+            };
+
+            flow.Add(stripLabel);
+
+            var strip = new Container
+            {
+                RelativeSizeAxes = Axes.X,
+                Height = 74,
+            };
+
+            var sections = insight.Sections.OrderBy(section => section.StartTimeMs).ToList();
+
+            for (int i = 0; i < sections.Count; i++)
+            {
+                var section = sections[i];
+                Color4 colour = section.Accuracy >= 0.95
+                    ? new Color4(104, 214, 140, 255)
+                    : section.Accuracy >= 0.85
+                        ? new Color4(245, 197, 84, 255)
+                        : new Color4(235, 98, 98, 255);
+
+                strip.Add(new Box
+                {
+                    RelativePositionAxes = Axes.X,
+                    Anchor = Anchor.BottomLeft,
+                    Origin = Anchor.BottomLeft,
+                    Position = new Vector2(i / (float)sections.Count, 0),
+                    Width = Math.Max(1, 0.96f / sections.Count),
+                    Height = 18 + 52 * (float)Math.Clamp(section.Accuracy, 0, 1),
+                    Colour = PracticeTheme.WithAlpha(colour, 0.9f),
+                });
+            }
+
+            flow.Add(strip);
+
+            if (insight.ColumnTotals.Length > 0)
+            {
+                flow.Add(PracticeText.Create("Column spread", 10, PracticeTheme.TextSecondary, FontWeight.SemiBold).With(t => t.Margin = new MarginPadding { Top = 4 }));
+
+                var columns = new FillFlowContainer
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                    Direction = FillDirection.Full,
+                    Spacing = new Vector2(8, 6),
+                };
+
+                for (int col = 0; col < insight.ColumnTotals.Length; col++)
+                {
+                    int misses = insight.ColumnMisses[col];
+                    int total = insight.ColumnTotals[col];
+                    double acc = insight.ColumnAccuracy[col];
+
+                    string text = $"C{col + 1}  {acc * 100:0}%  ·  {misses} miss{(misses == 1 ? string.Empty : "es")} / {total}";
+                    Color4 colour = acc >= 0.95 ? PracticeTheme.TextSecondary : acc >= 0.85 ? new Color4(245, 197, 84, 255) : new Color4(235, 98, 98, 255);
+
+                    columns.Add(new Container
+                    {
+                        Width = 24 + text.Length * 6.2f,
+                        Height = 26,
+                        Masking = true,
+                        CornerRadius = 8,
+                        Padding = new MarginPadding { Horizontal = 8 },
+                        Children = new Drawable[]
+                        {
+                            new Box { RelativeSizeAxes = Axes.Both, Colour = PracticeTheme.SurfaceRaised },
+                            PracticeText.Create(text, 10, colour, FontWeight.SemiBold).With(t =>
+                            {
+                                t.Anchor = Anchor.CentreLeft;
+                                t.Origin = Anchor.CentreLeft;
+                            }),
+                        }
+                    });
+                }
+
+                flow.Add(columns);
+            }
+
+            var weakest = sections.Where(section => section.Total > 0)
+                                  .OrderBy(section => section.Accuracy)
+                                  .ThenByDescending(section => section.Misses)
+                                  .Take(4)
+                                  .ToList();
+
+            if (weakest.Count > 0)
+            {
+                flow.Add(PracticeText.Create("Weakest sections", 10, PracticeTheme.TextSecondary, FontWeight.SemiBold).With(t => t.Margin = new MarginPadding { Top = 4 }));
+
+                foreach (var section in weakest)
+                {
+                    string columnText = section.TopColumn >= 0 ? $" · top misses C{section.TopColumn + 1} ({section.TopColumnMisses})" : string.Empty;
+                    string lnText = section.LnReleaseErrors > 0 ? $" · {section.LnReleaseErrors} LN release errors" : string.Empty;
+                    string rowText = $"{PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} · {section.DominantPattern} ({section.AverageNps:0.0} NPS) · {section.Accuracy * 100:0}% · {section.Misses} miss{(section.Misses == 1 ? string.Empty : "es")} / {section.Total}{columnText}{lnText}";
+
+                    flow.Add(PracticeText.Create(rowText, 10.5f, PracticeTheme.TextSecondary, FontWeight.Regular));
+                }
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
         private Drawable buildWeakSectionCard()
         {
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
                 RelativeSizeAxes = Axes.X,
-                Height = 190,
+                Height = 250,
                 Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
             };
 
@@ -859,21 +1034,40 @@ namespace osu.Game.Practice
                 t.Origin = Anchor.TopLeft;
             }));
 
-            int misses = count(HitResult.Miss) + count(HitResult.Meh);
-            string text = misses == 0
-                ? "No missed notes or low judgements in this run."
-                : $"This run recorded {misses} miss{(misses == 1 ? string.Empty : "es")} or low judgements. Replay the map to practise.";
-
-            panel.Add(PracticeText.Create(text, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
+            var insight = getAttemptInsight();
+            var flow = new FillFlowContainer
             {
-                t.Anchor = Anchor.TopLeft;
-                t.Origin = Anchor.TopLeft;
-                t.Position = new Vector2(0, 36);
-                t.RelativeSizeAxes = Axes.X;
-                t.Width = 0.92f;
-            }));
+                Anchor = Anchor.TopLeft,
+                Origin = Anchor.TopLeft,
+                Position = new Vector2(0, 34),
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 5),
+            };
 
-            var button = new PracticeButton("Practice Again", retry, 32, 8);
+            if (insight == null || insight.Sections.Count == 0)
+            {
+                flow.Add(PracticeText.Create("No section-level hit data was recorded for this attempt.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
+            }
+            else
+            {
+                flow.Add(PracticeText.Create(insight.Summary, 10.5f, PracticeTheme.TextSecondary, FontWeight.Regular));
+
+                var weakest = insight.Sections.Where(section => section.Total >= 2).OrderBy(section => section.Accuracy).ThenByDescending(section => section.Misses).Take(3).ToList();
+
+                foreach (var section in weakest)
+                {
+                    string colText = section.TopColumn >= 0 ? $" · column {section.TopColumn + 1} ({section.TopColumnMisses} misses)" : string.Empty;
+                    string text = $"{PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} {section.DominantPattern}: {section.Accuracy * 100:0}% ({section.Misses} miss / {section.Total}){colText}";
+
+                    flow.Add(PracticeText.Create(text, 10.5f, PracticeTheme.Accent, FontWeight.Medium));
+                }
+            }
+
+            panel.Add(flow);
+
+            var button = new PracticeButton("Retry via AI Coach", () => navigateTo(PracticePage.Coach), 32, 8);
             button.Anchor = Anchor.BottomLeft;
             button.Origin = Anchor.BottomLeft;
             panel.Add(button);
@@ -886,7 +1080,7 @@ namespace osu.Game.Practice
             var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
             {
                 RelativeSizeAxes = Axes.X,
-                Height = 190,
+                Height = 250,
                 Padding = new MarginPadding { Horizontal = 16, Vertical = 14 },
             };
 
@@ -896,9 +1090,9 @@ namespace osu.Game.Practice
                 t.Origin = Anchor.TopLeft;
             }));
 
-            string rec = score.Accuracy >= 0.98
-                ? "Excellent accuracy. Try a slightly higher star rating or a faster BPM to keep building consistency."
-                : "Focus on clean reading and even timing before pushing speed. A short session on the weakest pattern will help the most.";
+            var insight = getAttemptInsight();
+
+            string rec = insight?.SuggestedAction ?? "Play the map again to record detailed attempt telemetry before drawing conclusions.";
 
             panel.Add(PracticeText.Create(rec, 11, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
             {
@@ -919,12 +1113,164 @@ namespace osu.Game.Practice
                 Children = new Drawable[]
                 {
                     new PracticeButton("Open AI Coach", () => navigateTo(PracticePage.Coach), 32, 8),
-                    new PracticeButton("View Guide", () => navigateTo(PracticePage.Coach), 32, 8),
+                    new PracticeButton("Analyse this attempt in AI Coach", () => navigateTo(PracticePage.Coach), 32, 8),
                 }
             };
             panel.Add(buttons);
 
             return panel;
+        }
+
+        private Drawable buildLiveDebriefCard()
+        {
+            var panel = new PracticePanel(10, PracticeTheme.Surface, border: true)
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Padding = new MarginPadding { Horizontal = 18, Vertical = 16 },
+            };
+
+            var flow = new FillFlowContainer
+            {
+                RelativeSizeAxes = Axes.X,
+                AutoSizeAxes = Axes.Y,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 8),
+            };
+
+            var info = Beatmap.Value.BeatmapInfo;
+            flow.Add(PracticeText.Create("Renma Debrief", 16, PracticeTheme.TextPrimary, FontWeight.Bold));
+            flow.Add(PracticeText.Create($"{info.Metadata.Title} [{info.DifficultyName}] · grounded in this attempt's actual hit events", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+            var insight = getAttemptInsight();
+
+            if (insight == null)
+            {
+                flow.Add(PracticeText.Create("No attempt analysis is available for this score.", 11, PracticeTheme.TextSecondary, FontWeight.Regular));
+            }
+            else
+            {
+                var summaryFlow = new OsuTextFlowContainer(t =>
+                {
+                    t.Colour = PracticeTheme.TextSecondary;
+                    t.Font = OsuFont.GetFont(size: 11, weight: FontWeight.Regular);
+                })
+                {
+                    RelativeSizeAxes = Axes.X,
+                    AutoSizeAxes = Axes.Y,
+                };
+                summaryFlow.AddText(insight.Summary);
+                flow.Add(summaryFlow);
+
+                if (!string.IsNullOrWhiteSpace(insight.SpreadSummary))
+                {
+                    var spreadFlow = new OsuTextFlowContainer(t =>
+                    {
+                        t.Colour = PracticeTheme.TextMuted;
+                        t.Font = OsuFont.GetFont(size: 10, weight: FontWeight.Regular);
+                    })
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                    };
+                    spreadFlow.AddText(insight.SpreadSummary);
+                    flow.Add(spreadFlow);
+                }
+
+                flow.Add(PracticeText.Create("Next action: " + insight.SuggestedAction, 10.5f, PracticeTheme.Accent, FontWeight.SemiBold));
+
+                var config = PracticeAICoach.Load(storage);
+                bool aiReady = config.Enabled && config.IsConfigured;
+
+                flow.Add(new PracticeButton(resultsAiPending ? "Renma is analysing..." : (aiReady ? "Analyse this attempt with AI" : "Local analysis"), () => analyseResultsAttemptWithAI(insight), 30, 8, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, PracticeTheme.Accent, null, PracticeTheme.AccentText));
+
+                if (resultsAiPending)
+                    flow.Add(PracticeText.Create("Renma AI is reading the section and column telemetry from this attempt...", 10, PracticeTheme.TextMuted, FontWeight.Regular));
+
+                if (!string.IsNullOrWhiteSpace(resultsAiAnswer))
+                {
+                    var aiFlow = new OsuTextFlowContainer(t =>
+                    {
+                        t.Colour = PracticeTheme.TextSecondary;
+                        t.Font = OsuFont.GetFont(size: 10.5f, weight: FontWeight.Regular);
+                    })
+                    {
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        Margin = new MarginPadding { Top = 4 },
+                    };
+                    aiFlow.AddText(resultsAiAnswer!);
+                    flow.Add(aiFlow);
+                }
+            }
+
+            panel.Add(flow);
+            return panel;
+        }
+
+        private void analyseResultsAttemptWithAI(RenmaAttemptInsight insight)
+        {
+            if (resultsAiPending)
+                return;
+
+            var config = PracticeAICoach.Load(storage);
+
+            if (!config.Enabled || !config.IsConfigured)
+            {
+                resultsAiAnswer = insight.Summary + " " + insight.SuggestedAction;
+                buildTabContent();
+                return;
+            }
+
+            resultsAiPending = true;
+            resultsAiAnswer = null;
+            buildTabContent();
+
+            string systemPrompt = "You are Renma AI Coach reviewing a completed osu!mania attempt. Use ONLY the supplied attempt facts (section accuracies, section patterns/NPS, column spread, misses, timing offsets, LN release errors). "
+                                  + "Never guess an error location from the player's weakest skillset or general profile. If a fact is absent, say it was not recorded. Be concise (3-4 sentences): say which exact section dropped notes, what notes/pattern that section contained, which columns or LN releases failed, and one concrete next action.";
+
+            string sectionLines = string.Join(Environment.NewLine, insight.Sections.Select(section =>
+                $"- {PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} {section.DominantPattern} {section.AverageNps:0.0} NPS: {section.Accuracy * 100:0}% accuracy, {section.Misses} miss / {section.Total}, avg offset {section.MeanOffset:+0.0;-0.0;0.0} ms" +
+                (section.TopColumn >= 0 ? $", top missed column {section.TopColumn + 1} ({section.TopColumnMisses})" : string.Empty) +
+                (section.LnReleaseErrors > 0 ? $", {section.LnReleaseErrors} LN release errors" : string.Empty)));
+
+            var info = Beatmap.Value.BeatmapInfo;
+            string userPrompt = $"Map: {info.Metadata.Title} [{info.DifficultyName}], {info.BPM:0} BPM." + Environment.NewLine
+                                + $"Attempt: accuracy {insight.Accuracy * 100:0.00}%, {insight.Misses} misses, mean offset {insight.MeanOffset:+0.0;-0.0;0.0} ms, UR {insight.UnstableRate:0}." + Environment.NewLine
+                                + $"Column spread: {insight.SpreadSummary}" + Environment.NewLine
+                                + $"Sections (actual hit telemetry):" + Environment.NewLine + sectionLines + Environment.NewLine
+                                + $"Deterministic next action: {insight.SuggestedAction}" + Environment.NewLine
+                                + "Explain what went wrong in this attempt using only these facts, and point at the exact section and columns.";
+
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                string answer;
+
+                try
+                {
+                    answer = await PracticeAICoach.AskAsync(config, systemPrompt, userPrompt);
+                }
+                catch (Exception ex)
+                {
+                    answer = $"AI provider unavailable: {ex.Message} Local grounded analysis: {insight.Summary} {insight.SuggestedAction}";
+                }
+
+                try
+                {
+                    Scheduler.Add(() =>
+                    {
+                        resultsAiPending = false;
+                        resultsAiAnswer = answer;
+
+                        if (IsLoaded)
+                            buildTabContent();
+                    });
+                }
+                catch
+                {
+                    // disposed
+                }
+            });
         }
 
         private Drawable buildRelatedRow()
@@ -1111,7 +1457,7 @@ namespace osu.Game.Practice
 
         private void buildLearningTab()
         {
-            contentHost.Add(buildLearningCard("Renma Debrief", "Ask Renma to explain this attempt and turn weak sections into focused practice.", "Open AI Coach", () => navigateTo(PracticePage.Coach)));
+            contentHost.Add(buildLiveDebriefCard());
             contentHost.Add(buildLearningCard("Build a Practice Plan", "The AI Coach can turn your recent scores into a short, focused practice plan using local data only.", "Open AI Coach", () => navigateTo(PracticePage.Coach)));
             contentHost.Add(buildLearningCard("Track Your Progress", "Your profile tracks accuracy trends, play history and collection coverage from every local play.", "Open Profile", () => navigateTo(PracticePage.Statistics)));
         }

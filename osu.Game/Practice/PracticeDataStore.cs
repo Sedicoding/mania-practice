@@ -222,9 +222,12 @@ namespace osu.Game.Practice
 
             loadScores();
             loadCollections();
+            PracticeLazerTransfer.RestoreCollectionsIfNeeded(realm);
+            loadCollections();
 
-            // Resolve mania difficulty ratings for converted beatmaps in the background so filters and statistics use the correct values.
-            foreach (var entry in Entries)
+            // Resolve mania difficulty ratings only for recently played entries on startup; large osu!lazer libraries
+            // must not trigger thousands of background difficulty calculations and freeze gameplay.
+            foreach (var entry in Entries.Where(e => e.PlayCount > 0).OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).Take(20))
                 RequestDifficulty(entry, _ => { });
 
             Changed?.Invoke();

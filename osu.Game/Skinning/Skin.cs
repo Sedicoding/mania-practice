@@ -264,6 +264,11 @@ namespace osu.Game.Skinning
 
         #region Deserialisation & Migration
 
+        private static readonly JsonSerializerSettings skin_layout_settings = new JsonSerializerSettings
+        {
+            Converters = { new SkinTypeConverter() },
+        };
+
         private SkinLayoutInfo? parseLayoutInfo(string jsonContent, GlobalSkinnableContainers target)
         {
             SkinLayoutInfo? layout = null;
@@ -278,7 +283,7 @@ namespace osu.Game.Skinning
             try
             {
                 // First attempt to deserialise using the new SkinLayoutInfo format
-                layout = JsonConvert.DeserializeObject<SkinLayoutInfo>(jsonContent);
+                layout = JsonConvert.DeserializeObject<SkinLayoutInfo>(jsonContent, skin_layout_settings);
             }
             catch (Exception ex)
             {
@@ -288,7 +293,7 @@ namespace osu.Game.Skinning
             // If deserialisation using SkinLayoutInfo fails, attempt to deserialise using the old naked list.
             if (layout == null)
             {
-                var deserializedContent = JsonConvert.DeserializeObject<IEnumerable<SerialisedDrawableInfo>>(jsonContent);
+                var deserializedContent = JsonConvert.DeserializeObject<IEnumerable<SerialisedDrawableInfo>>(jsonContent, skin_layout_settings);
                 if (deserializedContent == null)
                     return null;
 

@@ -127,7 +127,7 @@ namespace osu.Game.Practice
             }
         }
 
-        public static readonly float[] DefaultRateCurve = { 0.8f, 0.9f, 1.0f, 1.1f, 1.2f };
+        public static readonly float[] DefaultRateCurve = { 0.9f, 1.0f, 1.1f };
 
         public static bool TryCalculate(IReadOnlyList<HitObject> objects, int keyCount, out MinaCalcResult? result, float rate = 1f, float goal = 0.93f)
         {

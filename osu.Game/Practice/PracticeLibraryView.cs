@@ -959,30 +959,46 @@ namespace osu.Game.Practice
                 ensureSkillAnalyses();
         }
 
+        private bool analysisRefreshScheduled;
+
         private void ensureSkillAnalyses()
         {
-            var candidates = baseSectionEntries().ToList();
+            // Large osu!lazer libraries can contain thousands of maps. Prioritise played and highly-rated maps
+            // and analyse a bounded batch so the library stays responsive while MinaCalc runs in the background.
+            var candidates = baseSectionEntries()
+                             .OrderByDescending(e => e.PlayCount)
+                             .ThenByDescending(e => e.Stars)
+                             .Take(40)
+                             .ToList();
 
-            int missing = 0;
             foreach (var entry in candidates)
             {
                 if (entry.Analysis == null && !entry.AnalysisUnavailable)
                 {
-                    missing++;
                     var captured = entry;
                     store.RequestAnalysis(captured, _ => Scheduler.Add(() =>
                     {
-                        if (!IsLoaded)
+                        if (!IsLoaded || analysisRefreshScheduled)
                             return;
 
-                        int analyzed = store.Entries.Count(e => e.Analysis != null);
-                        if (analyzed != lastSkillRefreshCount && (sortMode == LibrarySortMode.MinaDescending || sortMode == LibrarySortMode.MinaAscending || !string.IsNullOrEmpty(selectedSkillset) || dominantOnly))
+                        analysisRefreshScheduled = true;
+                        Scheduler.AddDelayed(() =>
                         {
-                            lastSkillRefreshCount = analyzed;
-                            filtered = computeFiltered(true);
-                            renderList();
-                            updateChipLabels();
-                        }
+                            analysisRefreshScheduled = false;
+
+                            if (!IsLoaded)
+                                return;
+
+                            int analyzed = store.Entries.Count(e => e.Analysis != null);
+
+                            if (analyzed != lastSkillRefreshCount && (sortMode == LibrarySortMode.MinaDescending || sortMode == LibrarySortMode.MinaAscending || !string.IsNullOrEmpty(selectedSkillset) || dominantOnly))
+                            {
+                                lastSkillRefreshCount = analyzed;
+                                filtered = computeFiltered(true);
+                                renderList();
+                                updateChipLabels();
+                            }
+                        }, 350);
                     }));
                 }
             }
@@ -1076,7 +1092,10 @@ namespace osu.Game.Practice
             if (selectedEntry == null || !filtered.Contains(selectedEntry))
                 selectedEntry = filtered.First();
 
-            foreach (var entry in filtered)
+            const int max_rendered_rows = 120;
+            var displayedEntries = filtered.Take(max_rendered_rows).ToList();
+
+            foreach (var entry in displayedEntries)
             {
                 var captured = entry;
                 var row = new PracticeMapRow(captured, () => selectEntry(captured));
@@ -1094,6 +1113,16 @@ namespace osu.Game.Practice
                             buildDetail();
                     });
                 }
+            }
+
+            if (filtered.Count > max_rendered_rows)
+            {
+                listContent.Add(PracticeText.Create($"Showing the first {max_rendered_rows} of {filtered.Count} results. Use search and filters to narrow the list.", 10, PracticeTheme.TextMuted, FontWeight.Regular).With(t =>
+                {
+                    t.Anchor = Anchor.TopCentre;
+                    t.Origin = Anchor.TopCentre;
+                    t.Margin = new MarginPadding { Vertical = 10 };
+                }));
             }
 
             startPreview(selectedEntry);
@@ -1706,7 +1735,6 @@ namespace osu.Game.Practice
                 ("Streams", analysis.StreamFamilyRunCount, "stream pattern runs"),
                 ("Jumps", analysis.JumpChordCount, "2-note chords"),
                 ("Quads", analysis.QuadChordCount, "4+ note chords"),
-                ("Chordstreams", analysis.ChordstreamRunCount, "jump + hand runs"),
             };
 
             var tileRows = new FillFlowContainer
@@ -1768,9 +1796,6 @@ namespace osu.Game.Practice
 
             static string runText(int runs, string score) => $"{runs} run{(runs == 1 ? string.Empty : "s")} · {score}";
 
-            double chordstreamScore = (analysis.PatternScores.TryGetValue("Jumpstreams", out double jsScore) ? jsScore : 0)
-                                      + (analysis.PatternScores.TryGetValue("Handstreams", out double hsScore) ? hsScore : 0);
-
             var breakdownItems = new (string label, string value)[]
             {
                 ("Pure Streams", runText(analysis.PureStreamRunCount, scoreText("Streams"))),
@@ -1778,7 +1803,6 @@ namespace osu.Game.Practice
                 ("Handstreams (stream + hands)", runText(analysis.HandstreamRunCount, scoreText("Handstreams"))),
                 ("Jump Patterns (isolated jumps)", runText(analysis.JumpPatternRunCount, scoreText("Jumps"))),
                 ("Hand Patterns (isolated hands)", runText(analysis.HandPatternRunCount, scoreText("Hands"))),
-                ("Chordstreams (jump + hand)", runText(analysis.ChordstreamRunCount, $"{chordstreamScore:0}%")),
                 ("Chordjacks", runText(analysis.ChordjackRunCount, scoreText("Chordjacks"))),
                 ("Trills", runText(analysis.TrillRunCount, scoreText("Trills"))),
                 ("Rolls / Staircases", runText(analysis.RollRunCount, scoreText("Rolls"))),

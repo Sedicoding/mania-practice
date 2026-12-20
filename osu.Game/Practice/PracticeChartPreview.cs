@@ -9,6 +9,10 @@ using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
+using osu.Framework.Extensions;
+using osu.Framework.Graphics.Textures;
+using osu.Game.Database;
+using osu.Game.Skinning;
 using osu.Game.Beatmaps;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Sprites;
@@ -41,6 +45,13 @@ namespace osu.Game.Practice
         private readonly List<PracticeChartSection> sections = new List<PracticeChartSection>();
         private readonly List<PoolTile> headPool = new List<PoolTile>();
         private readonly List<PoolTile> bodyPool = new List<PoolTile>();
+        private readonly List<Sprite> skinHeadSprites = new List<Sprite>();
+        private readonly List<Sprite> skinBodySprites = new List<Sprite>();
+        private readonly List<Sprite> keySprites = new List<Sprite>();
+        private readonly Texture?[] laneNoteTextures;
+        private readonly Texture?[] laneBodyTextures;
+        private readonly Texture?[] laneKeyTextures;
+        private OsuSpriteText subtitle = null!;
 
         private Container playfield = null!;
         private Container markersContainer = null!;
@@ -69,6 +80,9 @@ namespace osu.Game.Practice
         {
             this.entry = entry;
             keyCount = Math.Max(1, entry.KeyCount);
+            laneNoteTextures = new Texture?[keyCount];
+            laneBodyTextures = new Texture?[keyCount];
+            laneKeyTextures = new Texture?[keyCount];
 
             RelativeSizeAxes = Axes.X;
             Height = 490;
@@ -141,6 +155,19 @@ namespace osu.Game.Practice
                 Colour = PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.85f),
             });
 
+            // Skin key/receptor sprites sit behind notes.
+            for (int i = 0; i < keyCount; i++)
+            {
+                var key = new Sprite
+                {
+                    Anchor = Anchor.TopLeft,
+                    Origin = Anchor.TopLeft,
+                    Alpha = 0,
+                };
+                keySprites.Add(key);
+                playfield.Add(key);
+            }
+
             // Hold bodies are added before note heads so heads always render on top.
             for (int i = 0; i < body_pool_size; i++)
             {
@@ -149,11 +176,35 @@ namespace osu.Game.Practice
                 playfield.Add(tile.Root);
             }
 
+            for (int i = 0; i < body_pool_size; i++)
+            {
+                var bodySprite = new Sprite
+                {
+                    Anchor = Anchor.TopLeft,
+                    Origin = Anchor.TopLeft,
+                    Alpha = 0,
+                };
+                skinBodySprites.Add(bodySprite);
+                playfield.Add(bodySprite);
+            }
+
             for (int i = 0; i < head_pool_size; i++)
             {
                 var tile = new PoolTile();
                 headPool.Add(tile);
                 playfield.Add(tile.Root);
+            }
+
+            for (int i = 0; i < head_pool_size; i++)
+            {
+                var noteSprite = new Sprite
+                {
+                    Anchor = Anchor.TopLeft,
+                    Origin = Anchor.TopLeft,
+                    Alpha = 0,
+                };
+                skinHeadSprites.Add(noteSprite);
+                playfield.Add(noteSprite);
             }
 
             content.Add(playfield);
@@ -250,10 +301,38 @@ namespace osu.Game.Practice
         }
 
         [BackgroundDependencyLoader]
-        private void load(BeatmapManager beatmaps, RulesetStore rulesets, AudioManager audioManager)
+        private void load(BeatmapManager beatmaps, RulesetStore rulesets, AudioManager audioManager, ISkinSource skin, SkinManager skinManager)
         {
             try
             {
+                try
+                {
+                    string skinName = skinManager.CurrentSkinInfo.Value.PerformRead(s => s.Name);
+                    subtitle.Text = $"Audio-synced preview · using skin: {skinName}";
+                }
+                catch
+                {
+                    subtitle.Text = "Audio-synced preview · using active osu! skin";
+                }
+
+                for (int col = 0; col < keyCount; col++)
+                {
+                    int distanceToEdge = Math.Min(col, (keyCount - 1) - col);
+                    string fallbackIndex = distanceToEdge % 2 == 0 ? "1" : "2";
+
+                    laneNoteTextures[col] = skin.GetTexture($"mania-note{fallbackIndex}")
+                                            ?? skin.GetTexture("mania-note1")
+                                            ?? skin.GetTexture("mania-note2");
+
+                    laneBodyTextures[col] = skin.GetTexture($"mania-note{fallbackIndex}L")
+                                            ?? skin.GetTexture("mania-note1L")
+                                            ?? skin.GetTexture("mania-note2L");
+
+                    laneKeyTextures[col] = skin.GetTexture($"mania-key{fallbackIndex}")
+                                           ?? skin.GetTexture("mania-key1")
+                                           ?? skin.GetTexture("mania-key2");
+                }
+
                 var maniaInfo = rulesets.GetRuleset(PracticeGame.ruleset_name);
                 var maniaRuleset = maniaInfo?.CreateInstance();
 
@@ -683,8 +762,29 @@ namespace osu.Game.Practice
             float pxPerMs = (receptor_y - top_margin) / view_lead_ms;
             double windowEnd = positionMs + view_lead_ms + 120;
 
+            for (int col = 0; col < keySprites.Count; col++)
+            {
+                var keyTexture = col < laneKeyTextures.Length ? laneKeyTextures[col] : null;
+
+                if (keyTexture == null)
+                {
+                    keySprites[col].Alpha = 0;
+                    continue;
+                }
+
+                float keyWidth = laneWidth;
+                float keyHeight = keyWidth * keyTexture.DisplayHeight / Math.Max(1, keyTexture.DisplayWidth);
+                var keySprite = keySprites[col];
+                keySprite.Texture = keyTexture;
+                keySprite.Size = new Vector2(keyWidth, keyHeight);
+                keySprite.Position = new Vector2(col * laneWidth, receptor_y - keyHeight / 2f);
+                keySprite.Alpha = 0.9f;
+            }
+
             int headIndex = 0;
             int bodyIndex = 0;
+            int skinHeadIndex = 0;
+            int skinBodyIndex = 0;
 
             for (int i = 0; i < notes.Count; i++)
             {
@@ -707,6 +807,7 @@ namespace osu.Game.Practice
                 float yHead = receptor_y - (float)((note.Start - positionMs) * pxPerMs);
                 float headWidth = laneWidth * 0.84f;
                 float headHeight = Math.Clamp(laneWidth * 0.34f, 9f, 20f);
+                var noteTexture = note.Column < laneNoteTextures.Length ? laneNoteTextures[note.Column] : null;
 
                 if (note.IsHold)
                 {
@@ -715,19 +816,43 @@ namespace osu.Game.Practice
                     float bodyBottom = Math.Clamp(Math.Max(yHead, yTail), -12, playfield_height + 4);
                     float bodyHeight = bodyBottom - bodyTop;
 
-                    if (bodyHeight > 1 && bodyTop < playfield_height && bodyBottom > 0 && bodyIndex < bodyPool.Count)
+                    if (bodyHeight > 1 && bodyTop < playfield_height && bodyBottom > 0)
                     {
-                        var body = bodyPool[bodyIndex++];
-                        body.Set(
-                            note.Column * laneWidth + laneWidth * 0.34f,
-                            bodyTop,
-                            laneWidth * 0.32f,
-                            bodyHeight,
-                            PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.55f));
+                        var bodyTexture = note.Column < laneBodyTextures.Length ? laneBodyTextures[note.Column] : null;
+
+                        if (bodyTexture != null && skinBodyIndex < skinBodySprites.Count)
+                        {
+                            float bodyWidth = laneWidth * 0.34f;
+                            var bodySprite = skinBodySprites[skinBodyIndex++];
+                            bodySprite.Texture = bodyTexture;
+                            bodySprite.Size = new Vector2(bodyWidth, bodyHeight);
+                            bodySprite.Position = new Vector2(note.Column * laneWidth + (laneWidth - bodyWidth) / 2f, bodyTop);
+                            bodySprite.Alpha = 1;
+                        }
+                        else if (bodyIndex < bodyPool.Count)
+                        {
+                            var body = bodyPool[bodyIndex++];
+                            body.Set(
+                                note.Column * laneWidth + laneWidth * 0.34f,
+                                bodyTop,
+                                laneWidth * 0.32f,
+                                bodyHeight,
+                                PracticeTheme.WithAlpha(PracticeTheme.Accent, 0.55f));
+                        }
                     }
                 }
 
-                if (yHead > -headHeight && yHead < playfield_height + headHeight && headIndex < headPool.Count)
+                if (noteTexture != null && yHead > -laneWidth * 2 && yHead < playfield_height + laneWidth * 2 && skinHeadIndex < skinHeadSprites.Count)
+                {
+                    float spriteWidth = laneWidth * 0.92f;
+                    float spriteHeight = spriteWidth * noteTexture.DisplayHeight / Math.Max(1, noteTexture.DisplayWidth);
+                    var noteSprite = skinHeadSprites[skinHeadIndex++];
+                    noteSprite.Texture = noteTexture;
+                    noteSprite.Size = new Vector2(spriteWidth, spriteHeight);
+                    noteSprite.Position = new Vector2(note.Column * laneWidth + (laneWidth - spriteWidth) / 2f, yHead - spriteHeight / 2f);
+                    noteSprite.Alpha = 1;
+                }
+                else if (yHead > -headHeight && yHead < playfield_height + headHeight && headIndex < headPool.Count)
                 {
                     var head = headPool[headIndex++];
                     head.Set(
@@ -744,6 +869,12 @@ namespace osu.Game.Practice
 
             for (int i = bodyIndex; i < bodyPool.Count; i++)
                 bodyPool[i].Hide();
+
+            for (int i = skinHeadIndex; i < skinHeadSprites.Count; i++)
+                skinHeadSprites[i].Alpha = 0;
+
+            for (int i = skinBodyIndex; i < skinBodySprites.Count; i++)
+                skinBodySprites[i].Alpha = 0;
         }
 
         private static Color4 colourForNote(ChartNote note)

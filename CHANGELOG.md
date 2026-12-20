@@ -181,6 +181,17 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - Restored upstream mania skinning: notes, holds, column backgrounds/key areas, hit targets, stage background/foreground, hit explosions, bar lines, judgement pieces and accent colour (`ColumnBackgroundColour` from skin config, defaulting to black) all come from the active osu! skin again. Deleted `PracticeManiaPieces.cs` and `PracticeManiaPlayfieldPieces.cs`, removed practice guards from Argon/Legacy mania transformers.
 - Simplified `PracticeSkinState` to osu! skin mode; Chart Preview returned to the generic chord-coloured preview.
 
+## Skin config fix, grounded attempt analysis, large-library performance and osu!lazer transfer
+
+- **Custom skin config loading fixed**: `SkinTypeConverter` now resolves serialized skin component types by full name while ignoring assembly-version/Q assembly-qualified versions; `Skin.parseLayoutInfo` uses it for both `SkinLayoutInfo` and legacy layout arrays. Custom `.osk` skins no longer fail with "Failed to load skin configuration".
+- **Chart Preview uses active skin**: preview now resolves `ISkinSource`/`SkinManager`, loads the active osu! skin's `mania-note*`, `mania-note*L` hold-body and `mania-key*` textures, and shows the skin name; falls back to colored bars if a skin has no legacy textures.
+- **Grounded Results analysis**: Results now records live attempt telemetry from `ScoreInfo.HitEvents` and adds **Input Spread by Section** (per-section accuracy strip, weak sections with pattern/NPS/misses/column/ LN release errors, per-column spread), replaces generic Weak Sections/Recommendations with actual data-driven findings, and Learning → Renma Debrief shows grounded analysis plus an AI button using only supplied attempt facts. Telemetry is persisted to `attempt-telemetry.jsonl` so Coach/Statistics can analyse attempts after restart.
+- **No more guessed AI diagnostics**: attempt/AI prompts now explicitly forbid inferring errors from the player's weakest skillset/profile; they only cite supplied section accuracy, column spread, misses, timing and LN release facts; fallback responses say when telemetry is unavailable.
+- Removed **Chordstreams** count from Pattern Counts tiles/breakdown and Results count card.
+- Fixed **Accuracy Over Time** blank graph (`RelativeSizeAxes`/height conflict); removed stray **View Guide** button from Results.
+- **Transfer from osu!lazer**: startup transfer (`PracticeLazerTransfer`) detects `%APPDATA%\osu`, adopts the lazer Realm database (schema 53) into Renma after backing up the old practice realm and exporting Renma collections, hard-links the ~49k lazer file-store blobs into Renma storage (no duplication), preserving all lazer beatmaps, local scores/attempt records and skins. Collections are restored after migration; Settings → Library & Data has a "Transfer on restart" action and status.
+- **Lag fixes for large libraries**: bounded background MinaCalc analysis (40 maps per library pass / 60 in Coach), reduced rate curve to 0.9/1.0/1.1x, removed startup difficulty-calculation storm (only recent played maps), and capped Library list rendering to first 120 results with a hint to search/filter.
+
 ## Key files
 
 | Area | Files |

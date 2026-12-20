@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using osu.Game.Rulesets.Objects.Types;
 using osu.Game.Rulesets.Scoring;
@@ -322,10 +323,31 @@ namespace osu.Game.Practice
         }
     }
 
+    internal sealed class RenmaSectionInsight
+    {
+        public double StartTimeMs { get; init; }
+        public double EndTimeMs { get; init; }
+        public string DominantPattern { get; init; } = "Mixed";
+        public double AverageNps { get; init; }
+        public int Total { get; init; }
+        public int Hits { get; init; }
+        public int Misses { get; init; }
+        public double Accuracy { get; init; }
+        public double MeanOffset { get; init; }
+        public int TopColumn { get; init; } = -1;
+        public int TopColumnMisses { get; init; }
+        public int LnReleaseErrors { get; init; }
+    }
+
     internal sealed class RenmaAttemptInsight
     {
+        public string MapKey { get; init; } = string.Empty;
+        public string MapTitle { get; init; } = string.Empty;
+        public string MapDifficulty { get; init; } = string.Empty;
+        public DateTimeOffset AttemptDate { get; init; }
         public string Summary { get; init; } = string.Empty;
         public string SuggestedAction { get; init; } = string.Empty;
+        public string SpreadSummary { get; init; } = string.Empty;
         public double Accuracy { get; init; }
         public int Misses { get; init; }
         public double MeanOffset { get; init; }
@@ -338,11 +360,189 @@ namespace osu.Game.Practice
         public int WeakColumn { get; init; } = -1;
         public double LnReleaseAccuracy { get; init; } = 1;
         public int Count { get; init; }
+        public IReadOnlyList<RenmaSectionInsight> Sections { get; init; } = Array.Empty<RenmaSectionInsight>();
+        public int[] ColumnTotals { get; init; } = Array.Empty<int>();
+        public int[] ColumnMisses { get; init; } = Array.Empty<int>();
+        public double[] ColumnAccuracy { get; init; } = Array.Empty<double>();
+    }
+
+    internal static class RenmaAttemptTelemetry
+    {
+        private const string file_name = "attempt-telemetry.jsonl";
+
+        private sealed class PersistedAttempt
+        {
+            public string MapKey { get; set; } = string.Empty;
+            public string MapTitle { get; set; } = string.Empty;
+            public string MapDifficulty { get; set; } = string.Empty;
+            public DateTimeOffset AttemptDate { get; set; }
+            public double Accuracy { get; set; }
+            public int Misses { get; set; }
+            public double MeanOffset { get; set; }
+            public double UnstableRate { get; set; }
+            public string Summary { get; set; } = string.Empty;
+            public string SuggestedAction { get; set; } = string.Empty;
+            public string SpreadSummary { get; set; } = string.Empty;
+            public string? WeakSectionPattern { get; set; }
+            public double WeakSectionStartMs { get; set; }
+            public double WeakSectionEndMs { get; set; }
+            public double WeakSectionAccuracy { get; set; }
+            public int WeakSectionMisses { get; set; }
+            public int WeakColumn { get; set; } = -1;
+            public double LnReleaseAccuracy { get; set; } = 1;
+            public int Count { get; set; }
+            public List<RenmaSectionInsight> Sections { get; set; } = new List<RenmaSectionInsight>();
+            public int[] ColumnTotals { get; set; } = Array.Empty<int>();
+            public int[] ColumnMisses { get; set; } = Array.Empty<int>();
+            public double[] ColumnAccuracy { get; set; } = Array.Empty<double>();
+        }
+
+        public static void Save(osu.Framework.Platform.Storage storage, RenmaAttemptInsight insight)
+        {
+            try
+            {
+                var persisted = new PersistedAttempt
+                {
+                    MapKey = insight.MapKey,
+                    MapTitle = insight.MapTitle,
+                    MapDifficulty = insight.MapDifficulty,
+                    AttemptDate = insight.AttemptDate,
+                    Accuracy = insight.Accuracy,
+                    Misses = insight.Misses,
+                    MeanOffset = insight.MeanOffset,
+                    UnstableRate = insight.UnstableRate,
+                    Summary = insight.Summary,
+                    SuggestedAction = insight.SuggestedAction,
+                    SpreadSummary = insight.SpreadSummary,
+                    WeakSectionPattern = insight.WeakSectionPattern,
+                    WeakSectionStartMs = insight.WeakSectionStartMs,
+                    WeakSectionEndMs = insight.WeakSectionEndMs,
+                    WeakSectionAccuracy = insight.WeakSectionAccuracy,
+                    WeakSectionMisses = insight.WeakSectionMisses,
+                    WeakColumn = insight.WeakColumn,
+                    LnReleaseAccuracy = insight.LnReleaseAccuracy,
+                    Count = insight.Count,
+                    Sections = insight.Sections.ToList(),
+                    ColumnTotals = insight.ColumnTotals,
+                    ColumnMisses = insight.ColumnMisses,
+                    ColumnAccuracy = insight.ColumnAccuracy,
+                };
+
+                string line = System.Text.Json.JsonSerializer.Serialize(persisted);
+                var lines = new List<string>();
+
+                if (storage.Exists(file_name))
+                {
+                    using var readStream = storage.GetStream(file_name, FileAccess.Read, FileMode.Open);
+                    using var reader = new StreamReader(readStream);
+                    string? existing;
+
+                    while ((existing = reader.ReadLine()) != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(existing))
+                            lines.Add(existing);
+                    }
+                }
+
+                lines.Add(line);
+
+                if (lines.Count > 250)
+                    lines = lines.Skip(lines.Count - 250).ToList();
+
+                using var writeStream = storage.GetStream(file_name, FileAccess.Write, FileMode.Create);
+                using var writer = new StreamWriter(writeStream);
+
+                foreach (string entry in lines)
+                    writer.WriteLine(entry);
+            }
+            catch
+            {
+                // Attempt telemetry is best-effort local data.
+            }
+        }
+
+        public static RenmaAttemptInsight? TryLoadLatest(osu.Framework.Platform.Storage storage)
+        {
+            try
+            {
+                if (!storage.Exists(file_name))
+                    return null;
+
+                using var stream = storage.GetStream(file_name, FileAccess.Read, FileMode.Open);
+                using var reader = new StreamReader(stream);
+                string? line;
+                string? latestLine = null;
+
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                        latestLine = line;
+                }
+
+                if (string.IsNullOrWhiteSpace(latestLine))
+                    return null;
+
+                var persisted = System.Text.Json.JsonSerializer.Deserialize<PersistedAttempt>(latestLine!);
+
+                if (persisted == null)
+                    return null;
+
+                return new RenmaAttemptInsight
+                {
+                    MapKey = persisted.MapKey,
+                    MapTitle = persisted.MapTitle,
+                    MapDifficulty = persisted.MapDifficulty,
+                    AttemptDate = persisted.AttemptDate,
+                    Accuracy = persisted.Accuracy,
+                    Misses = persisted.Misses,
+                    MeanOffset = persisted.MeanOffset,
+                    UnstableRate = persisted.UnstableRate,
+                    Summary = persisted.Summary,
+                    SuggestedAction = persisted.SuggestedAction,
+                    SpreadSummary = persisted.SpreadSummary,
+                    WeakSectionPattern = persisted.WeakSectionPattern,
+                    WeakSectionStartMs = persisted.WeakSectionStartMs,
+                    WeakSectionEndMs = persisted.WeakSectionEndMs,
+                    WeakSectionAccuracy = persisted.WeakSectionAccuracy,
+                    WeakSectionMisses = persisted.WeakSectionMisses,
+                    WeakColumn = persisted.WeakColumn,
+                    LnReleaseAccuracy = persisted.LnReleaseAccuracy,
+                    Count = persisted.Count,
+                    Sections = persisted.Sections ?? new List<RenmaSectionInsight>(),
+                    ColumnTotals = persisted.ColumnTotals ?? Array.Empty<int>(),
+                    ColumnMisses = persisted.ColumnMisses ?? Array.Empty<int>(),
+                    ColumnAccuracy = persisted.ColumnAccuracy ?? Array.Empty<double>(),
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
     }
 
     internal static class RenmaAttemptAnalyzer
     {
+        private static double resultWeight(HitResult result) => result switch
+        {
+            HitResult.Perfect => 1,
+            HitResult.Great => 1,
+            HitResult.Good => 0.65,
+            HitResult.Ok => 0.4,
+            HitResult.Meh => 0.2,
+            _ => 0,
+        };
+
         public static RenmaAttemptInsight Analyze(PracticeMapEntry? entry, ScoreInfo score)
+            => Analyze(entry, score, entry?.Analysis?.PatternSections);
+
+        public static RenmaAttemptInsight Analyze(PracticeMapEntry? entry, ScoreInfo score, IReadOnlyList<VSRGPatternSection>? sections)
+            => analyzeCore(score, sections, entry?.Beatmap.ID.ToString() ?? string.Empty, entry?.Title ?? string.Empty, entry?.DifficultyName ?? string.Empty, entry?.UnstableRate);
+
+        public static RenmaAttemptInsight Analyze(ScoreInfo score, IReadOnlyList<VSRGPatternSection>? sections, string mapKey, string mapTitle, string mapDifficulty)
+            => analyzeCore(score, sections, mapKey, mapTitle, mapDifficulty, null);
+
+        private static RenmaAttemptInsight analyzeCore(ScoreInfo score, IReadOnlyList<VSRGPatternSection>? sections, string mapKey, string mapTitle, string mapDifficulty, double? entryUnstableRate)
         {
             int totalJudged = score.Statistics.Values.Sum();
             int misses = score.Statistics.TryGetValue(HitResult.Miss, out int missCount) ? missCount : 0;
@@ -358,37 +558,43 @@ namespace osu.Game.Practice
 
                 return new RenmaAttemptInsight
                 {
-                    Summary = fallback,
-                    SuggestedAction = misses > 0 ? "Loop the hardest section at a slightly lower rate until misses drop." : "Push the rate or move to a slightly harder map.",
+                    MapKey = mapKey,
+                    MapTitle = mapTitle,
+                    MapDifficulty = mapDifficulty,
+                    AttemptDate = score.Date,
+                    Summary = fallback + " Detailed hit telemetry is not available for this attempt, so section-by-section analysis is unavailable.",
+                    SuggestedAction = "Play the map again to record full hit telemetry for section analysis.",
                     Accuracy = score.Accuracy,
                     Misses = misses,
-                    UnstableRate = entry?.UnstableRate ?? 0,
+                    UnstableRate = entryUnstableRate ?? 0,
+                    Count = totalJudged,
                 };
             }
 
             var hitEvents = events.Where(e => e.HitObject != null).ToList();
             double meanOffset = 0;
             int offsetCount = 0;
-            var columnMisses = new Dictionary<int, int>();
-            var sectionStats = new Dictionary<int, (int total, int hits, int misses, double offsetSum, int offsetCount)>();
-            var sections = entry?.Analysis?.PatternSections;
+            var sectionAccumulator = new Dictionary<int, SectionAccumulator>();
             int lnReleaseTotal = 0;
             int lnReleaseHits = 0;
+
+            int maxColumn = -1;
+            var columnTotalsDict = new Dictionary<int, int>();
+            var columnMissesDict = new Dictionary<int, int>();
+            var columnWeightSum = new Dictionary<int, double>();
 
             foreach (var hitEvent in hitEvents)
             {
                 var hitObject = hitEvent.HitObject;
-                bool isHit = hitEvent.Result.IsHit();
-                bool isMiss = hitEvent.Result.IsMiss();
-
-                if (!isMiss && !hitEvent.Result.IsHit())
-                    isMiss = true;
+                bool isMiss = hitEvent.Result.IsMiss() || hitEvent.Result == HitResult.None;
+                double weight = isMiss ? 0 : resultWeight(hitEvent.Result);
 
                 int sectionId = 0;
 
                 if (sections != null && sections.Count > 0)
                 {
                     sectionId = 0;
+
                     for (int i = 0; i < sections.Count; i++)
                     {
                         if (hitObject.StartTime >= sections[i].StartTimeMs && hitObject.StartTime < sections[i].EndTimeMs)
@@ -399,70 +605,146 @@ namespace osu.Game.Practice
                     }
                 }
 
-                if (!sectionStats.ContainsKey(sectionId))
-                    sectionStats[sectionId] = (0, 0, 0, 0, 0);
+                if (!sectionAccumulator.ContainsKey(sectionId))
+                    sectionAccumulator[sectionId] = new SectionAccumulator();
 
-                var stat = sectionStats[sectionId];
-                stat.total++;
+                var acc = sectionAccumulator[sectionId];
+                acc.Total++;
 
-                if (isHit)
-                    stat.hits++;
-                else if (isMiss)
-                    stat.misses++;
+                if (!isMiss)
+                    acc.Hits++;
 
-                if (isHit && !double.IsNaN(hitEvent.TimeOffset) && Math.Abs(hitEvent.TimeOffset) < 500)
+                if (isMiss)
+                    acc.Misses++;
+
+                acc.WeightSum += weight;
+
+                if (!double.IsNaN(hitEvent.TimeOffset) && Math.Abs(hitEvent.TimeOffset) < 500 && (!isMiss || hitEvent.Result == HitResult.Good))
                 {
-                    stat.offsetSum += hitEvent.TimeOffset;
-                    stat.offsetCount++;
+                    acc.OffsetSum += hitEvent.TimeOffset;
+                    acc.OffsetCount++;
                     meanOffset += hitEvent.TimeOffset;
                     offsetCount++;
                 }
 
-                sectionStats[sectionId] = stat;
-
                 if (hitObject is IHasColumn hasColumn)
                 {
+                    int col = hasColumn.Column;
+
+                    if (col > maxColumn)
+                        maxColumn = col;
+
+                    columnTotalsDict[col] = columnTotalsDict.TryGetValue(col, out int total) ? total + 1 : 1;
+
                     if (isMiss)
-                        columnMisses[hasColumn.Column] = columnMisses.TryGetValue(hasColumn.Column, out int count) ? count + 1 : 1;
-
-                    string typeName = hitObject.GetType().Name;
-                    bool isTail = typeName.Contains("Tail", StringComparison.OrdinalIgnoreCase);
-
-                    if (isTail)
                     {
-                        lnReleaseTotal++;
-                        if (isHit)
-                            lnReleaseHits++;
+                        columnMissesDict[col] = columnMissesDict.TryGetValue(col, out int cMiss) ? cMiss + 1 : 1;
+                        acc.ColumnMisses[col] = acc.ColumnMisses.TryGetValue(col, out int sectionColMiss) ? sectionColMiss + 1 : 1;
                     }
+
+                    columnWeightSum[col] = columnWeightSum.TryGetValue(col, out double weightSum) ? weightSum + weight : weight;
                 }
+
+                string typeName = hitObject.GetType().Name;
+                bool isTail = typeName.Contains("Tail", StringComparison.OrdinalIgnoreCase);
+
+                if (isTail)
+                {
+                    lnReleaseTotal++;
+
+                    if (!isMiss)
+                        lnReleaseHits++;
+                    else
+                        acc.LnReleaseErrors++;
+                }
+            }
+
+            var sectionInsights = new List<RenmaSectionInsight>();
+
+            if (sections != null && sections.Count > 0)
+            {
+                foreach (var pair in sectionAccumulator.OrderBy(p => p.Key))
+                {
+                    if (pair.Key < 0 || pair.Key >= sections.Count)
+                        continue;
+
+                    var section = sections[pair.Key];
+                    var acc = pair.Value;
+                    var topCol = acc.ColumnMisses.Count > 0
+                        ? acc.ColumnMisses.OrderByDescending(p => p.Value).First()
+                        : new KeyValuePair<int, int>(-1, 0);
+
+                    sectionInsights.Add(new RenmaSectionInsight
+                    {
+                        StartTimeMs = section.StartTimeMs,
+                        EndTimeMs = section.EndTimeMs,
+                        DominantPattern = section.DominantPattern,
+                        AverageNps = section.AverageNps,
+                        Total = acc.Total,
+                        Hits = acc.Hits,
+                        Misses = acc.Misses,
+                        Accuracy = acc.Total > 0 ? acc.WeightSum / acc.Total : 0,
+                        MeanOffset = acc.OffsetCount > 0 ? acc.OffsetSum / acc.OffsetCount : 0,
+                        TopColumn = topCol.Key,
+                        TopColumnMisses = topCol.Value,
+                        LnReleaseErrors = acc.LnReleaseErrors,
+                    });
+                }
+            }
+            else
+            {
+                // No section map available: derive sections from 10-second buckets using the hit events.
+                foreach (var pair in sectionAccumulator)
+                {
+                    var acc = pair.Value;
+                    sectionInsights.Add(new RenmaSectionInsight
+                    {
+                        StartTimeMs = pair.Key * 10000,
+                        EndTimeMs = (pair.Key + 1) * 10000,
+                        DominantPattern = "Mixed",
+                        AverageNps = 0,
+                        Total = acc.Total,
+                        Hits = acc.Hits,
+                        Misses = acc.Misses,
+                        Accuracy = acc.Total > 0 ? acc.WeightSum / acc.Total : 0,
+                        MeanOffset = acc.OffsetCount > 0 ? acc.OffsetSum / acc.OffsetCount : 0,
+                        LnReleaseErrors = acc.LnReleaseErrors,
+                    });
+                }
+            }
+
+            RenmaSectionInsight? weakSection = null;
+
+            foreach (var section in sectionInsights)
+            {
+                if (section.Total < 2)
+                    continue;
+
+                if (weakSection == null
+                    || section.Accuracy < weakSection.Accuracy - 0.005
+                    || (Math.Abs(section.Accuracy - weakSection.Accuracy) <= 0.005 && section.Misses > weakSection.Misses))
+                {
+                    weakSection = section;
+                }
+            }
+
+            int weakColumn = columnMissesDict.Count > 0 ? columnMissesDict.OrderByDescending(p => p.Value).First().Key : -1;
+            double lnReleaseAcc = lnReleaseTotal > 0 ? lnReleaseHits / (double)lnReleaseTotal : 1;
+
+            var columnTotals = new int[maxColumn + 1];
+            var columnMisses = new int[maxColumn + 1];
+            var columnAccuracy = new double[maxColumn + 1];
+
+            for (int col = 0; col <= maxColumn; col++)
+            {
+                columnTotals[col] = columnTotalsDict.TryGetValue(col, out int t) ? t : 0;
+                columnMisses[col] = columnMissesDict.TryGetValue(col, out int m) ? m : 0;
+                columnAccuracy[col] = columnTotals[col] > 0 ? columnWeightSum[col] / columnTotals[col] : 1;
             }
 
             double accuracy = score.Accuracy;
             double mean = offsetCount > 0 ? meanOffset / offsetCount : 0;
-
-            int weakSectionId = -1;
-            double weakAcc = 1;
-            int weakMisses = 0;
-
-            foreach (var pair in sectionStats)
-            {
-                var stat = pair.Value;
-
-                if (stat.total < 3)
-                    continue;
-
-                double secAcc = stat.total > 0 ? stat.hits / (double)stat.total : 0;
-
-                if (weakSectionId < 0 || secAcc < weakAcc || (Math.Abs(secAcc - weakAcc) < 0.01 && stat.misses > weakMisses))
-                {
-                    weakSectionId = pair.Key;
-                    weakAcc = secAcc;
-                    weakMisses = stat.misses;
-                }
-            }
-
-            int weakColumn = columnMisses.Count > 0 ? columnMisses.OrderByDescending(p => p.Value).First().Key : -1;
-            double lnReleaseAcc = lnReleaseTotal > 0 ? lnReleaseHits / (double)lnReleaseTotal : 1;
+            double ur = entryUnstableRate ?? (score.HitEvents.Count > 0 ? score.HitEvents.CalculateUnstableRate()?.Result ?? 0 : 0);
 
             summaryBuilder.Append($"Accuracy {accuracy * 100:0.00}%");
 
@@ -472,58 +754,96 @@ namespace osu.Game.Practice
             if (offsetCount > 0)
                 summaryBuilder.Append($" · avg timing {mean:+0.0;-0.0;0.0} ms");
 
-            if (entry?.UnstableRate is > 0)
-                summaryBuilder.Append($" · UR {entry.UnstableRate:0}");
+            if (ur > 0)
+                summaryBuilder.Append($" · UR {ur:0}");
 
             summaryBuilder.Append('.');
 
-            if (weakSectionId >= 0 && sections != null && weakSectionId < sections.Count)
+            if (weakSection != null)
             {
-                var section = sections[weakSectionId];
-                summaryBuilder.Append($" Weakest section: {PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} ({section.DominantPattern}, {section.AverageNps:0.0} NPS) at {weakAcc * 100:0}% with {weakMisses} misses.");
+                summaryBuilder.Append($" Weakest section: {PracticeTheme.FormatTime(weakSection.StartTimeMs)}–{PracticeTheme.FormatTime(weakSection.EndTimeMs)} ({weakSection.DominantPattern}, {weakSection.AverageNps:0.0} NPS) at {weakSection.Accuracy * 100:0}% with {weakSection.Misses} miss{(weakSection.Misses == 1 ? string.Empty : "es")}.");
+
+                if (weakSection.TopColumn >= 0)
+                    summaryBuilder.Append($" Most misses in that section landed in column {weakSection.TopColumn + 1}.");
+
+                if (weakSection.LnReleaseErrors > 0)
+                    summaryBuilder.Append($" {weakSection.LnReleaseErrors} LN release{(weakSection.LnReleaseErrors == 1 ? string.Empty : "s")} were dropped there.");
             }
 
             if (weakColumn >= 0)
-                summaryBuilder.Append($" Most misses landed in column {weakColumn + 1}.");
+                summaryBuilder.Append($" Overall, most misses landed in column {weakColumn + 1}.");
 
             if (lnReleaseTotal >= 3 && lnReleaseAcc < 0.95)
                 summaryBuilder.Append($" LN release accuracy was {lnReleaseAcc * 100:0}%.");
 
             string suggested;
 
-            if (weakSectionId >= 0 && sections != null && weakSectionId < sections.Count)
+            if (weakSection != null)
             {
-                var section = sections[weakSectionId];
-                suggested = $"Loop {PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} ({section.DominantPattern}) at 0.90–0.92x, then return to 1.00x.";
+                string pattern = weakSection.DominantPattern;
+                string colText = weakSection.TopColumn >= 0 ? $" and column {weakSection.TopColumn + 1} hits" : string.Empty;
+                suggested = $"Loop {PracticeTheme.FormatTime(weakSection.StartTimeMs)}–{PracticeTheme.FormatTime(weakSection.EndTimeMs)} ({pattern}) at 0.90–0.92x focusing on column {weakSection.TopColumn + 1}{colText} until accuracy there is above 97%, then return to 1.00x.";
             }
             else if (lnReleaseTotal >= 3 && lnReleaseAcc < 0.95)
+            {
                 suggested = "Practice LN release timing on a hold-focused map at 0.90x before raising rate.";
+            }
             else if (misses > 0)
+            {
                 suggested = "Repeat the map at 0.92x and focus on clean hits before pushing rate.";
+            }
             else
+            {
                 suggested = "Push into a slightly harder map or raise the rate by 0.05x.";
+            }
+
+            string spread = columnTotals.Length > 0
+                ? "Column accuracy: " + string.Join(" · ", Enumerable.Range(0, columnTotals.Length).Select(c => $"C{c + 1} {columnAccuracy[c] * 100:0}% ({columnMisses[c]} miss{(columnMisses[c] == 1 ? string.Empty : "es")})"))
+                : string.Empty;
 
             return new RenmaAttemptInsight
             {
+                MapKey = mapKey,
+                MapTitle = mapTitle,
+                MapDifficulty = mapDifficulty,
+                AttemptDate = score.Date,
                 Summary = summaryBuilder.ToString(),
                 SuggestedAction = suggested,
+                SpreadSummary = spread,
                 Accuracy = accuracy,
                 Misses = misses,
                 MeanOffset = mean,
-                UnstableRate = entry?.UnstableRate ?? 0,
-                WeakSectionPattern = weakSectionId >= 0 && sections != null && weakSectionId < sections.Count ? sections[weakSectionId].DominantPattern : null,
-                WeakSectionStartMs = weakSectionId >= 0 && sections != null && weakSectionId < sections.Count ? sections[weakSectionId].StartTimeMs : 0,
-                WeakSectionEndMs = weakSectionId >= 0 && sections != null && weakSectionId < sections.Count ? sections[weakSectionId].EndTimeMs : 0,
-                WeakSectionAccuracy = weakAcc,
-                WeakSectionMisses = weakMisses,
+                UnstableRate = ur,
+                WeakSectionPattern = weakSection?.DominantPattern,
+                WeakSectionStartMs = weakSection?.StartTimeMs ?? 0,
+                WeakSectionEndMs = weakSection?.EndTimeMs ?? 0,
+                WeakSectionAccuracy = weakSection?.Accuracy ?? 1,
+                WeakSectionMisses = weakSection?.Misses ?? 0,
                 WeakColumn = weakColumn,
                 LnReleaseAccuracy = lnReleaseAcc,
                 Count = totalJudged,
+                Sections = sectionInsights,
+                ColumnTotals = columnTotals,
+                ColumnMisses = columnMisses,
+                ColumnAccuracy = columnAccuracy,
             };
         }
 
-        public static RenmaAttemptInsight? AnalyzeLatest(PracticeDataStore store, out PracticeMapEntry? entry)
+        public static RenmaAttemptInsight? AnalyzeLatest(PracticeDataStore store, out PracticeMapEntry? entry, osu.Framework.Platform.Storage? storage = null)
         {
+            if (storage != null)
+            {
+                var persisted = RenmaAttemptTelemetry.TryLoadLatest(storage);
+
+                if (persisted != null)
+                {
+                    entry = store.Entries.FirstOrDefault(e => !string.IsNullOrEmpty(persisted.MapKey) && e.Beatmap.ID.ToString() == persisted.MapKey)
+                            ?? store.Entries.OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue).FirstOrDefault();
+
+                    return persisted;
+                }
+            }
+
             entry = store.Entries.Where(e => e.PlayCount > 0)
                          .OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue)
                          .FirstOrDefault();
@@ -533,6 +853,18 @@ namespace osu.Game.Practice
 
             var latest = entry!.Scores.OrderByDescending(s => s.Date).First();
             return Analyze(entry, latest);
+        }
+
+        private sealed class SectionAccumulator
+        {
+            public int Total;
+            public int Hits;
+            public int Misses;
+            public double WeightSum;
+            public double OffsetSum;
+            public int OffsetCount;
+            public int LnReleaseErrors;
+            public readonly Dictionary<int, int> ColumnMisses = new Dictionary<int, int>();
         }
     }
 }

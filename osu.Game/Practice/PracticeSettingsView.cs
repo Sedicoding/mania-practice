@@ -326,7 +326,7 @@ namespace osu.Game.Practice
             var aiConfig = PracticeAICoach.Load(storage);
             var profile = store != null ? RenmaPlayerProfile.Build(store) : null;
             PracticeMapEntry? latestEntry = null;
-            var latest = store != null ? RenmaAttemptAnalyzer.AnalyzeLatest(store, out latestEntry) : null;
+            var latest = store != null ? RenmaAttemptAnalyzer.AnalyzeLatest(store, out latestEntry, storage) : null;
             string settingsSummary = $"DimLevel={config.GetBindable<double>(OsuSetting.DimLevel).Value:0.00}; BlurLevel={config.GetBindable<double>(OsuSetting.BlurLevel).Value:0.00}; HitLighting={config.GetBindable<bool>(OsuSetting.HitLighting).Value}; AudioOffset={config.GetBindable<double>(OsuSetting.AudioOffset).Value:0.0}; HitsoundVolume={config.GetBindable<double>(OsuSetting.HitsoundVolume).Value:0.00}; BeatmapSkins={config.GetBindable<bool>(OsuSetting.BeatmapSkins).Value}; BeatmapHitsounds={config.GetBindable<bool>(OsuSetting.BeatmapHitsounds).Value}; KeyOverlay={config.GetBindable<bool>(OsuSetting.KeyOverlay).Value}; MenuMusic={config.GetBindable<bool>(OsuSetting.MenuMusic).Value}.";
 
             if (!aiConfig.Enabled || !aiConfig.IsConfigured)
@@ -530,6 +530,16 @@ namespace osu.Game.Practice
                         buildSliderRow("Minimum display stars", "Only show maps at or above this star rating in the library.", config.GetBindable<double>(OsuSetting.DisplayStarsMinimum), 0, 10, 0.1, false),
                         buildSliderRow("Maximum display stars", "Only show maps below this star rating in the library.", config.GetBindable<double>(OsuSetting.DisplayStarsMaximum), 0, 10.1, 0.1, false),
                         createActionRow("Open Library", "Browse your local beatmap collection and collections side by side.", "Open Library", openLibrary),
+                        createActionRow("Transfer osu!lazer library & scores", PracticeLazerTransfer.TransferStatus
+                            ?? (PracticeLazerTransfer.IsTransferred()
+                                ? "osu!lazer maps, local scores and skins were transferred. Request another transfer on next restart."
+                                : PracticeLazerTransfer.IsLazerAvailable()
+                                    ? "osu!lazer detected. Its full beatmap library, local scores and skins transfer automatically on launch."
+                                    : "No local osu!lazer installation detected."), "Transfer on restart", () =>
+                        {
+                            PracticeLazerTransfer.RequestTransferOnNextStartup();
+                            buildContent();
+                        }),
                         createActionRow("Reload library data", "Re-read local beatmaps, scores and collections from storage.", "Reload", openLibrary));
 
                 case SettingsSection.AICoach:
@@ -925,7 +935,7 @@ namespace osu.Game.Practice
                 "Choose any colour for the accent, main text and background. Changes apply immediately and are saved to your local profile.",
                 buildColorRow("Accent colour", "Used for active tabs, primary buttons, highlights and graph bars.", PracticeTheme.Accent, c => applyTheme(PracticeTheme.Background, c, PracticeTheme.TextPrimary)),
                 buildColorRow("Text colour", "Used for headings, labels and primary text. Secondary and muted text are derived automatically.", PracticeTheme.TextPrimary, c => applyTheme(PracticeTheme.Background, PracticeTheme.Accent, c)),
-                buildColorRow("Background colour", "Main background behind the menu, library, guide, coach and settings screens. Panels and borders adjust for light or dark backgrounds.", PracticeTheme.Background, c => applyTheme(c, PracticeTheme.Accent, PracticeTheme.TextPrimary))));
+                buildColorRow("Background colour", "Main background behind the menu, library, coach and settings screens. Panels and borders adjust for light or dark backgrounds.", PracticeTheme.Background, c => applyTheme(c, PracticeTheme.Accent, PracticeTheme.TextPrimary))));
 
             flow.Add(createCard("Theme presets", "Quick starting points. You can still fine-tune any colour above after picking a preset.", buildPresetRows()));
             return flow;

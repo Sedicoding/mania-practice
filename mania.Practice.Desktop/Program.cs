@@ -13,6 +13,10 @@ namespace Mania.Practice.Desktop
         public static void Main(string[] args)
         {
             string[] imports = args.Where(arg => !arg.StartsWith('-')).Select(Path.GetFullPath).ToArray();
+
+            if (!args.Contains("--portable"))
+                PracticeLazerTransfer.RunIfNeeded();
+
             // Keep the host/storage key as "mania.practice" so existing local profiles, scores and collections survive the Renma rename.
             using var host = Host.GetSuitableDesktopHost("mania.practice", new HostOptions
             {

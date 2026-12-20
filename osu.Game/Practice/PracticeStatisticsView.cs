@@ -251,7 +251,7 @@ namespace osu.Game.Practice
 
             root.Add(PracticeText.Create(profile.Describe(), 11, PracticeTheme.TextSecondary, FontWeight.Medium));
 
-            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry, storage);
 
             if (insight != null && latestEntry != null)
                 root.Add(PracticeText.Create($"Latest attempt ({latestEntry.Title}): {insight.Summary} {insight.SuggestedAction}", 10.5f, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.MaxWidth = 900));
@@ -311,7 +311,7 @@ namespace osu.Game.Practice
                 return;
 
             var config = PracticeAICoach.Load(storage);
-            var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+            var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry, storage);
             string tabContext = $"Profile tab: {currentTab}. Plays: {profile.PlayCount}. Average accuracy: {profile.AverageAccuracy * 100:0.00}%. Most played: {string.Join(", ", profile.MostPlayedTypes)}. Collections: {string.Join(", ", store.Collections.Select(c => $"{c.Name} ({store.GetCollectionEntries(c).Count()})"))}.";
 
             if (!config.Enabled || !config.IsConfigured)
@@ -328,7 +328,7 @@ namespace osu.Game.Practice
             aiAnswerTab = currentTab;
             RefreshData();
 
-            string systemPrompt = "You are Renma AI Coach inside Renma, an AI-led osu!mania practice platform. Analyse the selected profile tab using only the local facts, MinaCalc/LN values and attempt telemetry supplied. Be concise (max 120 words), name a concrete weakness or trend, and give one next action. Never invent numbers.";
+            string systemPrompt = "You are Renma AI Coach inside Renma, an AI-led osu!mania practice platform. Analyse the selected profile tab using only the local facts, MinaCalc/LN values and attempt telemetry supplied. Be concise (max 120 words), name a concrete weakness or trend, and give one next action. Never invent numbers. Do not guess attempt errors from weakest skillsets; only cite actual attempt section/column facts when provided.";
             string userPrompt = $"{profile.Describe()}\n{tabContext}\n"
                                 + (latest != null && latestEntry != null ? $"Latest attempt on {latestEntry.Title}: {latest.Summary} Suggested: {latest.SuggestedAction}\n" : string.Empty)
                                 + $"Analyse the {currentTab} tab and tell me what matters and what to do next.";
@@ -1160,7 +1160,7 @@ namespace osu.Game.Practice
                 var ordered = scores.OrderBy(s => s.Date).TakeLast(30).ToList();
                 progressionRoot.Add(new Container
                 {
-                    RelativeSizeAxes = Axes.Both,
+                    RelativeSizeAxes = Axes.X,
                     Height = 120,
                     Children = new Drawable[]
                     {

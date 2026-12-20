@@ -148,14 +148,15 @@ namespace osu.Game.Practice
 
             pendingAnalyses = 0;
 
-            foreach (var entry in store.Entries)
+            foreach (var entry in store.Entries
+                                      .Where(e => e.Analysis == null && !e.AnalysisUnavailable)
+                                      .OrderByDescending(e => e.PlayCount)
+                                      .ThenByDescending(e => e.Stars)
+                                      .Take(60))
             {
-                if (entry.Analysis == null && !entry.AnalysisUnavailable)
-                {
-                    pendingAnalyses++;
-                    var captured = entry;
-                    store.RequestAnalysis(captured, _ => Scheduler.Add(requestRefresh));
-                }
+                pendingAnalyses++;
+                var captured = entry;
+                store.RequestAnalysis(captured, _ => Scheduler.Add(requestRefresh));
             }
 
             var profile = RenmaPlayerProfile.Build(store);
@@ -371,7 +372,7 @@ namespace osu.Game.Practice
 
             flow.Add(PracticeText.Create("Latest Attempt Debrief", 18, PracticeTheme.TextPrimary, FontWeight.Bold));
 
-            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var entry);
+            var insight = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var entry, storage);
 
             if (insight == null || entry == null)
             {
@@ -423,11 +424,24 @@ namespace osu.Game.Practice
                         aiDebriefPending = true;
                         Scheduler.Add(RefreshData);
 
-                        string systemPrompt = "You are Renma AI Coach. Explain the attempt debrief concisely (2-4 sentences) using only the supplied local facts. Name the weakest section, likely cause and one concrete next action.";
-                        string userPrompt = $"Map: {entry.Title} [{entry.DifficultyName}], {entry.KeyCount}K, {entry.Bpm:0} BPM.\n"
-                                            + $"Player profile: {profile.Describe()}\n"
-                                            + $"Debrief: {insight.Summary}\nSuggested action: {insight.SuggestedAction}\n"
-                                            + "Explain what went wrong and what to focus on next.";
+                        string systemPrompt = "You are Renma AI Coach reviewing a completed osu!mania attempt. Use ONLY the supplied attempt facts (section accuracies, section patterns/NPS, column spread, misses, timing offsets, LN release errors). "
+                                              + "Never infer that misses happened in a skillset because it is the player's weakest skillset, and never invent events. If section telemetry is absent, say it was not recorded. "
+                                              + "Be concise (3-4 sentences): name the exact section that dropped notes, what was in that section, which columns/note types failed, and one concrete next action.";
+
+                        string sectionFacts = insight.Sections.Count > 0
+                            ? string.Join(Environment.NewLine, insight.Sections.Select(section =>
+                                $"- {PracticeTheme.FormatTime(section.StartTimeMs)}–{PracticeTheme.FormatTime(section.EndTimeMs)} {section.DominantPattern} {section.AverageNps:0.0} NPS: {section.Accuracy * 100:0}% accuracy, {section.Misses} miss / {section.Total}" +
+                                (section.TopColumn >= 0 ? $", top missed column {section.TopColumn + 1} ({section.TopColumnMisses})" : string.Empty) +
+                                (section.LnReleaseErrors > 0 ? $", {section.LnReleaseErrors} LN release errors" : string.Empty)))
+                            : "No section-level hit telemetry recorded for this attempt.";
+
+                        string userPrompt = $"Map: {entry.Title} [{entry.DifficultyName}], {entry.KeyCount}K, {entry.Bpm:0} BPM." + Environment.NewLine
+                                            + $"Attempt: accuracy {insight.Accuracy * 100:0.00}%, {insight.Misses} misses, mean offset {insight.MeanOffset:+0.0;-0.0;0.0} ms, UR {insight.UnstableRate:0}." + Environment.NewLine
+                                            + $"Column spread: {insight.SpreadSummary}" + Environment.NewLine
+                                            + "Sections (actual hit telemetry):" + Environment.NewLine + sectionFacts + Environment.NewLine
+                                            + $"Debrief summary: {insight.Summary}" + Environment.NewLine
+                                            + $"Deterministic next action: {insight.SuggestedAction}" + Environment.NewLine
+                                            + "Explain what went wrong using only these facts. Do not guess from the player's weakest skillset or profile.";
 
                         _ = Task.Run(async () =>
                         {
@@ -643,20 +657,26 @@ namespace osu.Game.Practice
 
                 string systemPrompt = "You are Renma AI Coach inside Renma, an AI-led osu!mania practice platform. "
                                       + "Use only supplied local facts and MinaCalc/LN values. Be concise (max 120 words). "
+                                      + "Never guess what went wrong in an attempt from the player's weakest skillset or general profile; only cite supplied section/column facts. "
                                       + "If the user asks to create or update a practice collection/folder, you may append one action tag in the exact form: "
                                       + "<action>{\"type\":\"create_collection\",\"name\":\"Renma · Jumpstream Practice\",\"focus\":\"Jumpstream\"}</action> "
                                       + "Allowed focus values: Stream, Jumpstream, Handstream, Stamina, Jackspeed, Chordjack, Technical, LN. "
                                       + "Only create collections whose name starts with 'Renma'. Never claim to edit user-created collections.";
 
-                var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry);
+                var latest = RenmaAttemptAnalyzer.AnalyzeLatest(store, out var latestEntry, storage);
                 string recsText = recommendations.Count > 0
                     ? string.Join("; ", recommendations.Select(r => $"{r.Entry.Title} [{r.Entry.DifficultyName}] MSD {r.MapOverall:0.##} {r.DominantSkillset}, target {r.TargetRate:0.00}x — {r.Reason}"))
                     : "none yet";
 
-                string userPrompt = $"Player question: {q}\n"
-                                    + $"Profile: {profile.Describe()}\nMost played: {string.Join(", ", profile.MostPlayedTypes)}\n"
-                                    + $"Recommended maps: {recsText}\n"
-                                    + (latest != null && latestEntry != null ? $"Latest attempt on {latestEntry.Title}: {latest.Summary} Suggested: {latest.SuggestedAction}\n" : string.Empty);
+                string latestFacts = latest != null
+                    ? $"Latest attempt: {latest.Summary} Column spread: {latest.SpreadSummary} Suggested: {latest.SuggestedAction}"
+                    : "No attempt telemetry available.";
+
+                string userPrompt = $"Player question: {q}" + Environment.NewLine
+                                    + $"Profile: {profile.Describe()} Most played: {string.Join(", ", profile.MostPlayedTypes)}" + Environment.NewLine
+                                    + $"Recommended maps: {recsText}" + Environment.NewLine
+                                    + latestFacts + Environment.NewLine
+                                    + "When explaining attempts, use only the supplied attempt facts. Do not guess that errors occurred in the weakest skillset or invent sections.";
 
                 _ = Task.Run(async () =>
                 {
