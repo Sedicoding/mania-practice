@@ -1,4 +1,6 @@
-# Renma handoff
+# Renma handoff (DEPRECATED)
+
+> This standalone client is deprecated. Future development moves to a modded extension for osu!lazer; this repository is kept for reference.
 
 See `CHANGELOG.md` for the full history, architecture, storage formats, verified features, known limitations and next steps. It is the primary source of truth for agents working on this repo.
 
