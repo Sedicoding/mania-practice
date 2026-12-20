@@ -4,10 +4,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.IO;
+using System.Text.Json;
 using osu.Framework.Allocation;
 using osu.Framework.Extensions;
 using osu.Framework.Graphics;
 using osu.Framework.Logging;
+using osu.Framework.Platform;
 using osu.Game.Beatmaps;
 using osu.Game.Collections;
 using osu.Game.Configuration;
@@ -106,14 +109,14 @@ namespace osu.Game.Practice
         public double HoldRatio { get; init; }
         public double Bpm { get; init; }
         public string DominantSkillset { get; init; } = "Streams";
-        public IReadOnlyDictionary<string, double> PatternScores { get; init; } = new Dictionary<string, double>();
-        public IReadOnlyList<string> PatternTags { get; init; } = Array.Empty<string>();
+        public Dictionary<string, double> PatternScores { get; init; } = new Dictionary<string, double>();
+        public List<string> PatternTags { get; init; } = new List<string>();
         public double RowDensity { get; init; }
         public double AverageChordSize { get; init; }
         public int MaxChordSize { get; init; }
         public int MaxJackRun { get; init; }
         public double[] Timeline { get; init; } = Array.Empty<double>();
-        public IReadOnlyList<VSRGPatternSection> PatternSections { get; init; } = Array.Empty<VSRGPatternSection>();
+        public List<VSRGPatternSection> PatternSections { get; init; } = new List<VSRGPatternSection>();
         public double Confidence { get; init; }
         public double SustainedNps { get; init; }
         public double BurstNps { get; init; }
@@ -161,7 +164,7 @@ namespace osu.Game.Practice
         public double HybridRatio { get; init; }
         public double IrregularSnapRatio { get; init; }
         public MinaCalcResult? MinaCalc { get; init; }
-        public IReadOnlyDictionary<float, MinaCalcResult> MinaRateCurve { get; init; } = new Dictionary<float, MinaCalcResult>();
+        public Dictionary<float, MinaCalcResult> MinaRateCurve { get; init; } = new Dictionary<float, MinaCalcResult>();
 
         public string DominantPattern => DominantSkillset;
 
@@ -178,6 +181,10 @@ namespace osu.Game.Practice
         private readonly RulesetStore rulesets;
         private readonly BeatmapDifficultyCache difficultyCache;
         private readonly IAPIProvider api;
+        private readonly Storage storage;
+        private readonly Dictionary<string, MapAnalysis> analysisCache = new Dictionary<string, MapAnalysis>();
+        private bool analysisCacheSaveScheduled;
+        private const string analysis_cache_prefix = "analysis-cache-v";
 
         private readonly ConcurrentDictionary<Guid, Task<MapAnalysis?>> pendingAnalysis = new ConcurrentDictionary<Guid, Task<MapAnalysis?>>();
         private readonly SemaphoreSlim analysisSemaphore = new SemaphoreSlim(2);
@@ -191,13 +198,15 @@ namespace osu.Game.Practice
 
         public event Action? Changed;
 
-        public PracticeDataStore(BeatmapManager beatmaps, RealmAccess realm, RulesetStore rulesets, BeatmapDifficultyCache difficultyCache, IAPIProvider api)
+        public PracticeDataStore(BeatmapManager beatmaps, RealmAccess realm, RulesetStore rulesets, BeatmapDifficultyCache difficultyCache, IAPIProvider api, Storage storage)
         {
             this.beatmaps = beatmaps;
             this.realm = realm;
             this.rulesets = rulesets;
             this.difficultyCache = difficultyCache;
             this.api = api;
+            this.storage = storage;
+            loadAnalysisCache();
         }
 
         public string LocalUsername
@@ -221,6 +230,7 @@ namespace osu.Game.Practice
             if (ManiaRuleset != null)
             {
                 loadBeatmaps();
+                attachCachedAnalyses();
             }
 
             loadScores();
@@ -484,6 +494,8 @@ namespace osu.Game.Practice
                     if (analysis != null)
                     {
                         entry.Analysis = analysis;
+                        analysisCache[entry.Beatmap.ID.ToString()] = analysis;
+                        scheduleAnalysisCacheSave();
                     }
                     else
                     {
@@ -493,6 +505,72 @@ namespace osu.Game.Practice
                     onLoaded(analysis);
                 });
             }, TaskScheduler.Default);
+        }
+
+        private string getAnalysisCacheFilename() => $"{analysis_cache_prefix}{MapAnalysis.CurrentVersion}.json";
+
+        private void loadAnalysisCache()
+        {
+            try
+            {
+                string filename = getAnalysisCacheFilename();
+
+                if (!storage.Exists(filename))
+                    return;
+
+                using var stream = storage.GetStream(filename, FileAccess.Read, FileMode.Open);
+                var loaded = JsonSerializer.Deserialize<Dictionary<string, MapAnalysis>>(stream);
+
+                if (loaded != null)
+                {
+                    analysisCache.Clear();
+
+                    foreach (var pair in loaded)
+                        analysisCache[pair.Key] = pair.Value;
+
+                    Logger.Log($"Loaded {analysisCache.Count} cached MinaCalc analyses.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Failed to load analysis cache: {ex.Message}");
+            }
+        }
+
+        private void attachCachedAnalyses()
+        {
+            if (analysisCache.Count == 0)
+                return;
+
+            foreach (var entry in Entries)
+            {
+                if (analysisCache.TryGetValue(entry.Beatmap.ID.ToString(), out var cached))
+                    entry.Analysis = cached;
+            }
+        }
+
+        private void scheduleAnalysisCacheSave()
+        {
+            if (analysisCacheSaveScheduled)
+                return;
+
+            analysisCacheSaveScheduled = true;
+            Scheduler.AddDelayed(saveAnalysisCache, 1200);
+        }
+
+        private void saveAnalysisCache()
+        {
+            analysisCacheSaveScheduled = false;
+
+            try
+            {
+                using var stream = storage.GetStream(getAnalysisCacheFilename(), FileAccess.Write, FileMode.Create);
+                JsonSerializer.Serialize(stream, analysisCache);
+            }
+            catch (Exception ex)
+            {
+                Logger.Log($"Failed to save analysis cache: {ex.Message}");
+            }
         }
 
         private MapAnalysis? computeAnalysis(PracticeMapEntry entry)
@@ -557,8 +635,9 @@ namespace osu.Game.Practice
                 var profile = VSRGPatternClassifier.Analyze(objects, entry.KeyCount, entry.Bpm, playable.ControlPointInfo?.TimingPoints);
 
                 string dominant = profile?.DominantPattern ?? "Streams";
-                IReadOnlyDictionary<string, double> patternScores = profile?.Scores
-                    ?? new Dictionary<string, double> { ["Streams"] = 100 };
+                Dictionary<string, double> patternScores = profile != null
+                    ? profile.Scores.ToDictionary(p => p.Key, p => p.Value)
+                    : new Dictionary<string, double> { ["Streams"] = 100 };
 
                 return new MapAnalysis
                 {
@@ -572,13 +651,13 @@ namespace osu.Game.Practice
                     Bpm = entry.Bpm,
                     DominantSkillset = dominant,
                     PatternScores = patternScores,
-                    PatternTags = profile?.Tags ?? Array.Empty<string>(),
+                    PatternTags = profile?.Tags?.ToList() ?? new List<string>(),
                     RowDensity = profile?.RowDensity ?? 0,
                     AverageChordSize = profile?.AverageChordSize ?? (totalNotes / (double)Math.Max(1, groups.Count)),
                     MaxChordSize = profile?.MaxChordSize ?? groups.Max(g => g.Count()),
                     MaxJackRun = profile?.MaxJackRun ?? 1,
                     Timeline = timeline,
-                    PatternSections = profile?.Sections ?? Array.Empty<VSRGPatternSection>(),
+                    PatternSections = profile?.Sections?.ToList() ?? new List<VSRGPatternSection>(),
                     Confidence = profile?.Confidence ?? 0,
                     SustainedNps = profile?.SustainedNps ?? 0,
                     BurstNps = profile?.BurstNps ?? 0,

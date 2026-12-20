@@ -192,6 +192,13 @@ Note for agents: a crashed/old `mania.practice.exe` process can keep `bin/Debug`
 - **Transfer from osu!lazer**: startup transfer (`PracticeLazerTransfer`) detects `%APPDATA%\osu`, adopts the lazer Realm database (schema 53) into Renma after backing up the old practice realm and exporting Renma collections, hard-links the ~49k lazer file-store blobs into Renma storage (no duplication), preserving all lazer beatmaps, local scores/attempt records and skins. Collections are restored after migration; Settings → Library & Data has a "Transfer on restart" action and status.
 - **Lag fixes for large libraries**: bounded background MinaCalc analysis (40 maps per library pass / 60 in Coach), reduced rate curve to 0.9/1.0/1.1x, removed startup difficulty-calculation storm (only recent played maps), and capped Library list rendering to first 120 results with a hint to search/filter.
 
+## Stability with 13k+ lazer maps: crash fix, analysis cache, MinaCalc stats
+
+- Fixed `IndexOutOfRangeException` crash in Library/Results Pattern Counts after removing the Chordstreams tile (tile loops now iterate dynamically).
+- Added persistent `analysis-cache-v{version}.json` cache (Storage-backed) for completed `MapAnalysis` results; cached MinaCalc/analysis loads on startup and saves are debounced. Analysis tasks are throttled to 2 concurrent workers and Library/Coach batches are bounded (40/60 maps, 0.9/1.0/1.1x rates).
+- Removed per-row star difficulty requests and startup difficulty-calculation storm for large libraries (only recently played maps warm at startup); Library renders first 120 rows with a hint to search/filter.
+- Statistics: played maps are analysed first (max 60, debounced refresh); Map Distribution now shows analysed/played maps instead of 99% Unclassified of 13,916 maps; Playstyle Analysis and Pattern Performance panels now use MinaCalc skillsets/dominant skillsets instead of heuristic pattern categories.
+
 ## Key files
 
 | Area | Files |

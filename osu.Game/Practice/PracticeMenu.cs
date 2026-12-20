@@ -6,6 +6,7 @@ using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input.Events;
+using osu.Framework.Platform;
 using osu.Game.Beatmaps;
 using osu.Game.Configuration;
 using osu.Game.Database;
@@ -48,6 +49,9 @@ namespace osu.Game.Practice
 
         [Resolved]
         private OsuConfigManager config { get; set; } = null!;
+
+        [Resolved]
+        private Storage storage { get; set; } = null!;
 
         private PracticeDataStore store = null!;
 
@@ -122,7 +126,7 @@ namespace osu.Game.Practice
         [BackgroundDependencyLoader]
         private void load()
         {
-            store = new PracticeDataStore(beatmaps, realm, rulesets, difficultyCache, api);
+            store = new PracticeDataStore(beatmaps, realm, rulesets, difficultyCache, api, storage);
             AddInternal(store);
             store.Load();
 

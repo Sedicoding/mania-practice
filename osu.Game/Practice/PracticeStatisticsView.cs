@@ -43,6 +43,7 @@ namespace osu.Game.Practice
         private readonly string[] periods = { "All Time", "Last 30 Days", "Last 7 Days" };
 
         private int analysisRequestedCount = -1;
+        private bool statsAnalysisRefreshScheduled;
         private string? aiAnswer;
         private string? aiActionMessage;
         private bool aiPending;
@@ -575,22 +576,38 @@ namespace osu.Game.Practice
                 }
             };
 
-            var analyzed = playedEntries.Where(e => e.Analysis != null).ToList();
-            var skills = analyzed.GroupBy(e => e.Analysis!.DominantPattern)
-                                 .OrderByDescending(g => g.Count())
-                                 .Select(g => g.Key)
-                                 .ToList();
+            var analyzed = playedEntries.Where(e => e.Analysis?.MinaCalc != null).ToList();
+            var skillWeights = new Dictionary<string, double>();
+
+            foreach (var entry in analyzed)
+            {
+                double weight = Math.Max(1, entry.PlayCount);
+
+                foreach (var (name, value) in entry.Analysis!.MinaCalc!.AsList())
+                {
+                    if (name == "Overall" || value <= 0)
+                        continue;
+
+                    skillWeights[name] = skillWeights.TryGetValue(name, out double current) ? current + value * weight : value * weight;
+                }
+            }
+
+            var skills = skillWeights.OrderByDescending(p => p.Value).Select(p => p.Key).ToList();
 
             string description;
             if (playedEntries.Count == 0)
             {
-                description = "Play a few beatmaps to build your playstyle profile. Your pattern preferences and strengths will appear here.";
+                description = "Play a few beatmaps to build your playstyle profile. Your MinaCalc skillset preferences and strengths will appear here.";
+            }
+            else if (skillWeights.Count == 0)
+            {
+                description = "Your played maps are being analysed with MinaCalc; your playstyle profile will appear shortly.";
             }
             else
             {
-                string primary = skills.Count > 0 ? skills[0].ToLowerInvariant() : "stream";
-                string secondary = skills.Count > 1 ? skills[1].ToLowerInvariant() : "jumpstream";
-                description = $"You primarily play {primary} and {secondary}-focused maps. Keep an eye on your consistency across patterns as your library grows.";
+                string primary = skills.Count > 0 ? skills[0] : "Stream";
+                string secondary = skills.Count > 1 ? skills[1] : "Jumpstream";
+                description = $"You primarily play maps led by {primary} and {secondary}. Your playstyle profile is weighted from MinaCalc skillset demand across your played maps.";
             }
 
             root.Add(PracticeText.Create(description, 12, PracticeTheme.TextSecondary, FontWeight.Regular).With(t =>
@@ -609,24 +626,22 @@ namespace osu.Game.Practice
 
             if (skills.Count > 0)
             {
-                foreach (var skill in skills.Take(2))
+                foreach (var skill in skills.Take(3))
                 {
                     string captured = skill;
                     chipFlow.Add(new PracticeButton(skill, () => openLibrary(captured), 28, 12, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover));
                 }
             }
-            else
-            {
-                chipFlow.Add(new PracticeButton("Streams", () => openLibrary("Streams"), 28, 12, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover));
-                chipFlow.Add(new PracticeButton("Jumpstreams", () => openLibrary("Jumpstreams"), 28, 12, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover));
-            }
 
             double avgBpm = playedEntries.Where(e => e.Bpm > 0).Select(e => e.Bpm).DefaultIfEmpty(0).Average();
+
             if (avgBpm >= 160)
                 chipFlow.Add(new PracticeButton("High BPM", () => openLibrary(null), 28, 12, PracticeTheme.SurfaceRaised, PracticeTheme.SurfaceHover));
 
             root.Add(chipFlow);
-            root.Add(PracticeText.Create(playedEntries.Count > 0 ? $"Based on {playedEntries.Count} played map{(playedEntries.Count == 1 ? string.Empty : "s")} · VSRG Profiles pattern categories." : "Pattern categories follow the VSRG Profiles Wiki and osu!mania Pattern Repository.", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 10 }));
+            root.Add(PracticeText.Create(playedEntries.Count > 0
+                ? $"Based on {playedEntries.Count} played map{(playedEntries.Count == 1 ? string.Empty : "s")} · MinaCalc skillsets ({analyzed.Count} analysed)."
+                : "MinaCalc skillset profile appears after you play maps.", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 10 }));
             panel.Add(root);
             return panel;
         }
@@ -646,20 +661,11 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 2),
                 Children = new Drawable[]
                 {
-                    PracticeText.Create("Pattern Performance", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t => t.Margin = new MarginPadding { Bottom = 6 }),
+                    PracticeText.Create("MinaCalc Performance by Skillset", 15, PracticeTheme.TextPrimary, FontWeight.SemiBold).With(t => t.Margin = new MarginPadding { Bottom = 6 }),
                 }
             };
 
-            string[] labels =
-            {
-                "Jumpstreams",
-                "Streams",
-                "Handstreams",
-                "Jacks",
-                "Chordjacks",
-                "Technical",
-                "Long Notes",
-            };
+            string[] labels = MinaCalcResult.SkillsetNames.Where(name => name != "Overall").ToArray();
 
             var weightedAccuracy = new Dictionary<string, double>();
             var weights = new Dictionary<string, double>();
@@ -672,15 +678,21 @@ namespace osu.Game.Practice
 
             foreach (var entry in playedEntries)
             {
-                if (entry.Analysis == null || entry.BestAccuracy <= 0)
+                var mina = entry.Analysis?.MinaCalc;
+
+                if (mina == null || entry.BestAccuracy <= 0)
                     continue;
+
+                var minaSkills = mina.AsList().ToDictionary(p => p.name, p => p.value);
 
                 foreach (string label in labels)
                 {
-                    if (!entry.Analysis.PatternScores.TryGetValue(label, out double share) || share < 8)
+                    double demand = minaSkills.TryGetValue(label, out double value) ? value : 0;
+
+                    if (demand <= 0)
                         continue;
 
-                    double weight = share / 100.0 * Math.Max(1, entry.PlayCount);
+                    double weight = Math.Max(0.1, demand) * Math.Max(1, entry.PlayCount);
                     weightedAccuracy[label] += entry.BestAccuracy * 100 * weight;
                     weights[label] += weight;
                 }
@@ -694,7 +706,7 @@ namespace osu.Game.Practice
                 root.Add(new PracticeMeterRow(label, accuracy, 100, weight > 0 ? $"{PracticeTheme.Num(accuracy, "0.00")}%" : "—"));
             }
 
-            root.Add(PracticeText.Create("Weighted from your local scores and detected VSRG patterns.", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 4 }));
+            root.Add(PracticeText.Create("Weighted from your local scores by MinaCalc skillset demand across played maps.", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => t.Margin = new MarginPadding { Top = 4 }));
 
             panel.Add(root);
             return panel;
@@ -841,23 +853,48 @@ namespace osu.Game.Practice
 
             var entries = store.Entries;
             int total = entries.Count;
-            int analyzed = entries.Count(e => e.Analysis != null);
+            var identifiedEntries = entries.Where(e => e.Analysis != null).ToList();
+            var playedEntries = entries.Where(e => e.PlayCount > 0).ToList();
 
-            if (total > 0 && analyzed < total && analyzed != analysisRequestedCount)
+            var pendingPlayed = playedEntries.Where(e => e.Analysis == null && !e.AnalysisUnavailable)
+                                             .OrderByDescending(e => e.LastPlayed ?? DateTimeOffset.MinValue)
+                                             .Take(60)
+                                             .ToList();
+
+            if (pendingPlayed.Count > 0 && !statsAnalysisRefreshScheduled)
             {
-                analysisRequestedCount = analyzed;
-                foreach (var entry in entries.Take(120))
+                statsAnalysisRefreshScheduled = true;
+
+                foreach (var entry in pendingPlayed)
                 {
-                    if (entry.Analysis == null && !entry.AnalysisUnavailable)
-                        store.RequestAnalysis(entry, _ => Scheduler.Add(() => { if (IsLoaded) buildContent(); }));
+                    var captured = entry;
+                    store.RequestAnalysis(captured, _ => Scheduler.Add(() =>
+                    {
+                        if (!IsLoaded)
+                            return;
+
+                        Scheduler.AddDelayed(() =>
+                        {
+                            statsAnalysisRefreshScheduled = false;
+
+                            if (IsLoaded)
+                                buildContent();
+                        }, 450);
+                    }));
                 }
+
+                if (pendingPlayed.Count == 0)
+                    statsAnalysisRefreshScheduled = false;
             }
 
-            var groups = entries.GroupBy(e => e.Analysis?.DominantSkillset ?? "Unclassified")
-                                .OrderByDescending(g => g.Count())
-                                .ToList();
+            var considered = entries.Where(e => e.Analysis != null || e.PlayCount > 0).ToList();
+            int consideredTotal = Math.Max(1, considered.Count);
 
-            double playedRatio = total == 0 ? 0 : entries.Count(e => e.PlayCount > 0) / (double)total;
+            var groups = considered.GroupBy(e => e.Analysis?.MinaCalc?.DominantSkillset ?? e.Analysis?.DominantSkillset ?? "Analysing played maps...")
+                                   .OrderByDescending(g => g.Count())
+                                   .ToList();
+
+            double playedRatio = considered.Count == 0 ? 0 : considered.Count(e => e.PlayCount > 0) / (double)considered.Count;
 
             var ringContainer = new Container
             {
@@ -893,8 +930,8 @@ namespace osu.Game.Practice
                 Spacing = new Vector2(0, 1),
                 Children = new Drawable[]
                 {
-                    PracticeText.Create(total.ToString("N0"), 18, PracticeTheme.TextPrimary, FontWeight.Bold).With(t => { t.Anchor = Anchor.TopCentre; t.Origin = Anchor.TopCentre; }),
-                    PracticeText.Create("Maps", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => { t.Anchor = Anchor.TopCentre; t.Origin = Anchor.TopCentre; }),
+                    PracticeText.Create(identifiedEntries.Count.ToString("N0"), 18, PracticeTheme.TextPrimary, FontWeight.Bold).With(t => { t.Anchor = Anchor.TopCentre; t.Origin = Anchor.TopCentre; }),
+                    PracticeText.Create($"Analysed of {total:N0}", 9, PracticeTheme.TextMuted, FontWeight.Regular).With(t => { t.Anchor = Anchor.TopCentre; t.Origin = Anchor.TopCentre; }),
                 }
             });
 
@@ -920,7 +957,7 @@ namespace osu.Game.Practice
             {
                 foreach (var group in groups.Take(5))
                 {
-                    double pct = total == 0 ? 0 : group.Count() / (double)total * 100;
+                    double pct = considered.Count == 0 ? 0 : group.Count() / (double)considered.Count * 100;
                     var row = new Container
                     {
                         RelativeSizeAxes = Axes.X,
